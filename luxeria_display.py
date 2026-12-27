@@ -23,14 +23,14 @@ DISPLAYS = [
     dict(name="round", host="151.218.14.87", port=54321, rows=9, cols=110, ring=True, text_scale=1, show_qr=False),
     dict(name="square", host="151.218.14.75", port=54321, rows=24, cols=48, ring=False, text_scale=2, black_widen=1, show_qr=True),
 ]
-MAX_FPS = 30
+MAX_FPS = 24
 
 TEXT = "Luxeria"
 TEXT_COLORS = [(255, 255, 255), (0, 0, 0)]  # one copy per color, spread evenly along the scroll
 TEXT_SHIFT = [0, -1]     # display pixels to move each copy from its even spacing; negative = left
 # Font pixels per second (sign sets direction). Keep SCROLL_SPEED * text_scale a divisor of
-# MAX_FPS (e.g. 15 at 30 fps: one step every 2 frames), otherwise the steps come unevenly.
-SCROLL_SPEED = -15.0
+# MAX_FPS (e.g. 12 at 24 fps: one step every 2 frames), otherwise the steps come unevenly.
+SCROLL_SPEED = -12.0
 TEXT_GAP = 12            # flat displays: font pixels between the end of one copy and the next
 BACKGROUND_LEVEL = 0.6   # middle ground so both white and black text stand out
 # Background level right behind a copy, per text color; colors not listed use BACKGROUND_LEVEL.
@@ -147,7 +147,7 @@ QR_CHECK_INTERVAL = 60.0  # seconds between checks that the link is reachable
 QR_CHECK_TIMEOUT = 5.0   # seconds to wait for an answer
 QR_LEVEL = 160           # brightness of the lit pixels, 0-255; too bright blooms in cameras
 QR_HEADLINE = ["try", "live", "announcement"]  # one word per line; words that are too wide scroll
-QR_HEADLINE_SPEED = 15.0  # pixels per second; keep it a divisor of MAX_FPS
+QR_HEADLINE_SPEED = 12.0  # pixels per second; keep it a divisor of MAX_FPS
 QR_MARGIN = 2            # columns right of the code
 QR_QUIET = 3             # columns kept clear between headline and code
 QR_INVERTED = False      # True: lit code on black, for displays with a dark surround

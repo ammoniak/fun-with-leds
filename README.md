@@ -12,7 +12,7 @@ Each frame is one UDP packet: rows top to bottom, pixels left to right, 3 bytes 
 `luxeria_display.py` scrolls "Luxeria" (one white and one black copy) over six backgrounds
 that switch every 30 seconds with a 3 second crossfade: a Perlin-noise rainbow, an aurora,
 matrix-style digital rain, a building with blinking windows (after the CCC's Blinkenlights), a
-unicorn puking a rainbow and the launch of the CCC rocket Fairydust. Both displays are driven from one loop at 30 fps, and the schedule
+unicorn puking a rainbow and the launch of the CCC rocket Fairydust. Both displays are driven from one loop at 24 fps, and the schedule
 follows the wall clock, so they switch backgrounds at the same moment. Plain Python 3, no
 dependencies. Settings (displays, text, colors, speeds, interval) are at the top of the script.
 

@@ -204,11 +204,12 @@ ROCKET_SIDE = ["RR...........",
                "RRRR.........",
                "RR..........."]
 
-# QR code: once every background has been shown, displays with show_qr=True show it with a headline
-# beside it. The other displays keep animating, and then the backgrounds start over on all of them.
+# QR code: every few backgrounds, displays with show_qr=True show it with a headline beside it.
+# The other displays already start the next background, which then continues on all of them.
 # The file is written by make_qr.sh; without a valid one there is no QR phase. If the link in it is not
 # reachable when the phase starts, those displays keep animating too.
 QR_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "qr_code.txt")
+QR_AFTER = [3, 5, 7]     # show it after this many backgrounds, counted from the first one
 QR_SECONDS = 15.0        # how long it is shown, including the fades (0 = off)
 QR_FADE = 1.0            # seconds to blend in and out (0 = no fade)
 QR_CHECK_INTERVAL = 60.0  # seconds between checks that the link is reachable
@@ -445,13 +446,13 @@ class Display:
         self.matrix_drops = self._make_matrix_drops()
         self.qr_screen = QrScreen(QR_CODE, rows, cols) if show_qr and QR_CODE else None
         self.sign = station_sign(self)
-        self.qr_cycle, self.qr_visible = None, False
+        self.qr_phase, self.qr_visible = None, False
 
-    def show_qr_now(self, t):
-        """Whether to show the code in this QR phase; decided once, when the phase starts."""
-        cycle = t // cycle_seconds()
-        if cycle != self.qr_cycle:
-            self.qr_cycle, self.qr_visible = cycle, LINK_CHECK.reachable
+    def show_qr_now(self, phase_start):
+        """Whether to show the code in the QR phase that began then; decided once per phase."""
+        phase = round(phase_start)
+        if phase != self.qr_phase:
+            self.qr_phase, self.qr_visible = phase, LINK_CHECK.reachable
         return self.qr_visible
 
     def _make_matrix_drops(self, seed=42):
@@ -574,14 +575,33 @@ def matrix_background(d, t, levels):
     return frame
 
 
-def cycle_seconds():
-    """Length of the whole schedule: all backgrounds, then the QR phase if there is a code."""
-    return BACKGROUND_INTERVAL * len(BACKGROUNDS) + (QR_SECONDS if QR_CODE else 0)
+def plan():
+    """Return (start time of each background, start times of the QR phases, length of the whole cycle).
+
+    A background that follows a QR phase starts together with it, on the displays that don't show the code.
+    """
+    starts, qr_starts, pos = [], [], 0.0
+    for i in range(len(BACKGROUNDS) + 1):  # one extra round for the way back to the first background
+        starts.append(pos)
+        if i in QR_AFTER and QR_CODE and QR_SECONDS > 0:
+            qr_starts.append(pos)
+            pos += QR_SECONDS
+        if i < len(BACKGROUNDS):
+            pos += BACKGROUND_INTERVAL
+    starts[0] = starts.pop()
+    return starts, qr_starts, pos
 
 
 def seconds_into(background, t):
     """Seconds since this background started; keeps counting while it fades into the next one."""
-    return (t - BACKGROUNDS.index(background) * BACKGROUND_INTERVAL) % cycle_seconds()
+    starts, _, cycle = plan()
+    return (t - starts[BACKGROUNDS.index(background)]) % cycle
+
+
+def qr_seconds_into(t):
+    """Seconds since the current QR phase started, or None outside of one."""
+    _, qr_starts, cycle = plan()
+    return next((t % cycle - start for start in qr_starts if 0 <= t % cycle - start < QR_SECONDS), None)
 
 
 def mix(a, b, k):
@@ -869,13 +889,6 @@ def blend(old, new, k):
             for ro, rn in zip(old, new)]
 
 
-def schedule(t):
-    """Return (slot, seconds into it). Slots are the backgrounds in order, then the QR phase if any."""
-    pos = t % cycle_seconds()
-    slot = min(int(pos // BACKGROUND_INTERVAL), len(BACKGROUNDS))
-    return slot, pos - slot * BACKGROUND_INTERVAL
-
-
 def scene(d, t):
     """Current background with its text; switches every BACKGROUND_INTERVAL with a crossfade."""
     levels = d.column_levels(t)
@@ -886,25 +899,21 @@ def scene(d, t):
             d.draw_text(frame, t)
         return frame
 
-    slot, into = schedule(t)
-    # The first background already starts during the QR phase, so it needs no crossfade after it.
-    current = BACKGROUNDS[slot % len(BACKGROUNDS)]
-    already_running = slot == 0 and QR_CODE and QR_SECONDS >= BACKGROUND_CROSSFADE
-    if into >= BACKGROUND_CROSSFADE or len(BACKGROUNDS) == 1 or already_running:
+    current = min(BACKGROUNDS, key=lambda background: seconds_into(background, t))
+    into = seconds_into(current, t)
+    if into >= BACKGROUND_CROSSFADE or len(BACKGROUNDS) == 1:
         return with_text(current)
-    previous = BACKGROUNDS[(slot - 1) % len(BACKGROUNDS)]
+    previous = BACKGROUNDS[BACKGROUNDS.index(current) - 1]
     return blend(with_text(previous), with_text(current), into / BACKGROUND_CROSSFADE)
 
 
 def render(d, t):
-    slot, into = schedule(t)
-    qr = 0.0
-    if d.qr_screen and slot == len(BACKGROUNDS) and d.show_qr_now(t):
-        qr = min(1.0, into / QR_FADE, (QR_SECONDS - into) / QR_FADE) if QR_FADE > 0 else 1.0
-        if qr >= 1.0:
-            return d.qr_screen.render(into)
-    frame = scene(d, t)
-    return blend(frame, d.qr_screen.render(into), qr) if qr > 0 else frame
+    into = qr_seconds_into(t)
+    if into is None or not d.qr_screen or not d.show_qr_now(t - into):
+        return scene(d, t)
+    qr = min(1.0, into / QR_FADE, (QR_SECONDS - into) / QR_FADE) if QR_FADE > 0 else 1.0
+    code = d.qr_screen.render(into)
+    return blend(scene(d, t), code, qr) if qr < 1.0 else code
 
 
 def send_frame(sock, d, frame):

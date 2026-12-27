@@ -24,8 +24,8 @@ python3 luxeria_display.py
 
 ## QR code
 
-After all backgrounds, the square display shows a QR code with a headline for 15 seconds, while
-the round one keeps animating. Then the backgrounds start over on both.
+Every two or three backgrounds (`QR_AFTER`), the square display shows a QR code with a headline for
+15 seconds, while the round one already starts the next background.
 Only a 21×21 code fits, so use a short link. This writes `qr_code.txt` (needs `qrencode`):
 
 ```sh

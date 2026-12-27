@@ -109,7 +109,7 @@ IGNITION = 5.0
 LIFTOFF = 7.5
 ROCKET_LEAVES = 26.0         # the rocket leaves the flat display at the top
 SKY_TOP, SKY_BOTTOM = (5, 6, 26), (34, 12, 56)
-SKY_BEHIND_BLACK = (105, 60, 170)  # lighter sky behind black text
+SKY_BEHIND_BLACK = (56, 34, 98)  # lighter sky behind black text
 STAR, GROUND, SMOKE = (235, 235, 255), (45, 40, 50), (170, 165, 180)
 FLAME = [(255, 250, 200), (255, 160, 20), (220, 40, 0)]  # nozzle to tip
 GLITTER = [(255, 60, 170), (60, 220, 255), (255, 210, 60), (190, 110, 255)]
@@ -623,7 +623,8 @@ def fairydust_background(d, t, levels):
     rows, cols = d.rows, d.cols
     flying = max(0.0, into - LIFTOFF)
     thrust = max(0.0, min(1.0, (into - IGNITION) / 1.5))
-    light = [text_light(level) for level in levels]
+    # Gentler than elsewhere: against the dark sky, strong differences stand out too much.
+    light = [(0.5 + 0.5 * s, boost) for s, boost in map(text_light, levels)]
     frame = [[mix(mix(SKY_TOP, SKY_BOTTOM, y / (rows - 1)), SKY_BEHIND_BLACK, boost) for _, boost in light]
              for y in range(rows)]
 

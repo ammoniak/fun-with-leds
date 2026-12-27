@@ -20,14 +20,18 @@ git_ reset --quiet --hard "origin/$BRANCH"
 echo "updated $old -> $new"
 
 reload=no
+timers=""
 for unit in $UNITS; do
     if ! cmp -s "$REPO/deploy/$unit" "/etc/systemd/system/$unit"; then
         install -m 644 "$REPO/deploy/$unit" "/etc/systemd/system/$unit"
         echo "installed $unit"
         reload=yes
+        case "$unit" in *.timer) timers="$timers $unit" ;; esac
     fi
 done
 [ "$reload" = yes ] && systemctl daemon-reload
+# A changed timer only picks up its new schedule once restarted.
+[ -n "$timers" ] && systemctl restart $timers
 
 # Refresh the installed copy of this script for the next run (only if the new one parses).
 if [ -f "$REPO/deploy/update.sh" ] && sh -n "$REPO/deploy/update.sh" \

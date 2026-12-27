@@ -23,7 +23,7 @@ python3 luxeria_display.py
 
 ## Deploy (leds.canihaz.cloud)
 
-Push to `main`. The VM checks GitHub every minute (`fun-with-leds-update.timer`), and on new
+Push to `main`. The VM checks GitHub every 15 seconds (`fun-with-leds-update.timer`), and on new
 commits `deploy/update.sh` resets its checkout in `/home/debian/fun-with-leds` to `origin/main`,
 installs any changed unit files from `deploy/` and restarts `luxeria-display`.
 

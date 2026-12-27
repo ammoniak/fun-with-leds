@@ -1,9 +1,10 @@
 [Unit]
-Description=Check GitHub for fun-with-leds updates every minute
+Description=Check GitHub for fun-with-leds updates every 15 seconds
 
 [Timer]
-OnBootSec=1min
-OnUnitActiveSec=1min
+OnBootSec=15s
+OnUnitActiveSec=15s
+AccuracySec=1s
 
 [Install]
 WantedBy=timers.target

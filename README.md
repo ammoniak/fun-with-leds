@@ -9,9 +9,10 @@ Animations for the Luxeria LED displays, streamed as raw RGB frames over UDP.
 
 Each frame is one UDP packet: rows top to bottom, pixels left to right, 3 bytes per pixel (R, G, B).
 
-`luxeria_display.py` scrolls "Luxeria" (one white and one black copy) over three backgrounds
-that switch every 30 seconds with a 3 second crossfade: a Perlin-noise rainbow, an aurora and
-matrix-style digital rain. Both displays are driven from one loop at 30 fps, and the schedule
+`luxeria_display.py` scrolls "Luxeria" (one white and one black copy) over five backgrounds
+that switch every 30 seconds with a 3 second crossfade: a Perlin-noise rainbow, an aurora,
+matrix-style digital rain, a building with blinking windows (after the CCC's Blinkenlights) and the
+launch of the CCC rocket Fairydust. Both displays are driven from one loop at 30 fps, and the schedule
 follows the wall clock, so they switch backgrounds at the same moment. Plain Python 3, no
 dependencies. Settings (displays, text, colors, speeds, interval) are at the top of the script.
 
@@ -23,7 +24,7 @@ python3 luxeria_display.py
 
 ## QR code
 
-After all three backgrounds, the square display shows a QR code with a headline for 15 seconds, while
+After all backgrounds, the square display shows a QR code with a headline for 15 seconds, while
 the round one keeps animating. Then the backgrounds start over on both.
 Only a 21×21 code fits, so use a short link. This writes `qr_code.txt` (needs `qrencode`):
 

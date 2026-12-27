@@ -2,9 +2,9 @@
 
 Each display gets one packet per frame: rows x cols x 3 bytes (R, G, B),
 sent row by row, pixel by pixel. All displays are driven from one loop with the
-same clock, so their backgrounds (rainbow, aurora, matrix rain) switch together
-every BACKGROUND_INTERVAL seconds. The schedule follows the wall clock, so it
-stays in step across restarts.
+same clock, so their backgrounds (rainbow, aurora, matrix rain, Blinkenlights,
+Fairydust launch) switch together every BACKGROUND_INTERVAL seconds. The schedule
+follows the wall clock, so it stays in step across restarts.
 """
 import colorsys
 import math
@@ -51,6 +51,47 @@ MATRIX_GAP = (2, 14)         # empty rows between drops in the same column, min/
 MATRIX_HEAD = (170, 255, 170)  # bright, nearly white leading pixel
 MATRIX_TRAIL_COLOR = (0, 230, 60)
 MATRIX_BASE = (0, 14, 4)     # faint glow behind the rain
+
+# Blinkenlights: windows of a building used as big pixels, showing one pattern after another.
+WINDOW_PATTERN_SECONDS = 7.5
+WINDOW_LIT = (255, 165, 50)
+WINDOW_BLUISH = (190, 205, 255)  # a few windows, while no picture is shown
+WINDOW_DARK = (14, 18, 46)
+WINDOW_WALL = (26, 16, 20)
+HEART = [".##.##.", "#######", "#######", ".#####.", "..###..", "...#..."]
+HEART_SMALL = ["#.#", "###", ".#."]
+
+# Fairydust launch, times in seconds after the background starts.
+IGNITION = 5.0
+LIFTOFF = 7.5
+ROCKET_LEAVES = 26.0         # the rocket leaves the flat display at the top
+SKY_TOP, SKY_BOTTOM = (5, 6, 26), (34, 12, 56)
+SKY_BEHIND_BLACK = (105, 60, 170)  # lighter sky behind black text
+STAR, GROUND, SMOKE = (235, 235, 255), (45, 40, 50), (170, 165, 180)
+FLAME = [(255, 250, 200), (255, 160, 20), (220, 40, 0)]  # nozzle to tip
+GLITTER = [(255, 60, 170), (60, 220, 255), (255, 210, 60), (190, 110, 255)]
+ROCKET_COLORS = {"W": (225, 228, 238), "G": (150, 155, 172), "R": (225, 25, 40), "B": (40, 140, 255), "D": (70, 70, 80)}
+ROCKET = ["....W....",
+          "...WWG...",
+          "...WWG...",
+          "..WWWGG..",
+          "..WBBWG..",
+          "..WBBWG..",
+          "..WWWGG..",
+          "..WWWGG..",
+          "..WWWGG..",
+          "..WWWGG..",
+          ".RWWWGGR.",
+          "RRWWWGGRR",
+          "RR.WWG.RR",
+          "R..DDD..R"]
+ROCKET_SIDE = ["RR...........",
+               "RRRR.........",
+               ".WWWWWWWWWW..",
+               "DWWWWWWWBBWWW",
+               ".GGGGGGGGGG..",
+               "RRRR.........",
+               "RR..........."]
 
 # QR code: once every background has been shown, displays with show_qr=True show it with a headline
 # beside it. The other displays keep animating, and then the backgrounds start over on all of them.
@@ -296,7 +337,7 @@ class Display:
 
     def show_qr_now(self, t):
         """Whether to show the code in this QR phase; decided once, when the phase starts."""
-        cycle = t // (BACKGROUND_INTERVAL * len(BACKGROUNDS) + QR_SECONDS)
+        cycle = t // cycle_seconds()
         if cycle != self.qr_cycle:
             self.qr_cycle, self.qr_visible = cycle, LINK_CHECK.reachable
         return self.qr_visible
@@ -421,7 +462,205 @@ def matrix_background(d, t, levels):
     return frame
 
 
-BACKGROUNDS = [rainbow_background, aurora_background, matrix_background]
+def cycle_seconds():
+    """Length of the whole schedule: all backgrounds, then the QR phase if there is a code."""
+    return BACKGROUND_INTERVAL * len(BACKGROUNDS) + (QR_SECONDS if QR_CODE else 0)
+
+
+def seconds_into(background, t):
+    """Seconds since this background started; keeps counting while it fades into the next one."""
+    return (t - BACKGROUNDS.index(background) * BACKGROUND_INTERVAL) % cycle_seconds()
+
+
+def mix(a, b, k):
+    """Color between a (k=0) and b (k=1)."""
+    return (a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k)
+
+
+def scatter(x, y, n):
+    """Repeatable pseudo-random number in [0, 1) for a position and step."""
+    h = (x * 374761393 + y * 668265263 + n * 1274126177 + 97) & 0xffffffff
+    h = ((h ^ (h >> 13)) * 1274126177) & 0xffffffff
+    return ((h ^ (h >> 16)) & 0xffff) / 65536
+
+
+def text_light(level):
+    """(brightness, boost) for a column: dimmed near white text, boost up to 1 behind black text."""
+    return min(1.0, level / 0.75), max(0.0, min(1.0, (level - 0.6) / 0.3))
+
+
+def windows_evening(w, h, t):
+    """People switching their lights on and off."""
+    grid = []
+    for y in range(h):
+        row = []
+        for x in range(w):
+            step = t * (0.35 + 0.5 * scatter(x, y, 1)) + 7 * scatter(x, y, 2)
+            n = int(step)
+            before, after = scatter(x, y, n % 997 + 10) < 0.6, scatter(x, y, (n + 1) % 997 + 10) < 0.6
+            row.append(before + (after - before) * min(1.0, (step - n) * 6))
+        grid.append(row)
+    return grid
+
+
+def windows_wave(w, h, t):
+    waves = max(1, round(w / 11))  # whole waves, so they join up around the ring
+    return [[(0.5 + 0.5 * math.sin(2 * math.pi * (waves * x / w - t * 0.45) + y * 0.7)) ** 1.5
+             for x in range(w)] for y in range(h)]
+
+
+def windows_heart(w, h, t):
+    shape = HEART if h >= len(HEART) else HEART_SMALL
+    beat = t * 1.1 % 1
+    level = 0.55 + 0.45 * max(math.exp(-((beat - 0.1) / 0.07) ** 2), 0.8 * math.exp(-((beat - 0.35) / 0.07) ** 2))
+    grid = [[0.04] * w for _ in range(h)]
+    pitch = min(w, 11)
+    for left in range((pitch - len(shape[0])) // 2, w - len(shape[0]) + 1, pitch):
+        for y, line in enumerate(shape):
+            for x, c in enumerate(line):
+                if c == "#":
+                    grid[(h - len(shape)) // 2 + y][left + x] = level
+    return grid
+
+
+def windows_pong(w, h, t):
+    def bounce(pos, size):
+        return abs(pos % (2 * size) - size)
+    grid = [[0.04] * w for _ in range(h)]
+    ball_x, ball_y = 1 + round(bounce(t * w * 0.55, w - 3)), round(bounce(t * h * 0.62 + 1, h - 1))
+    paddle = 3 if h >= 6 else 2
+    top = max(0, min(h - paddle, ball_y - paddle // 2))
+    for y in range(top, top + paddle):
+        grid[y][0] = grid[y][w - 1] = 0.9
+    grid[ball_y][ball_x] = 1.0
+    return grid
+
+
+WINDOW_PATTERNS = [windows_evening, windows_wave, windows_heart, windows_pong]
+
+
+def blinkenlights_background(d, t, levels):
+    """A building at night whose windows are big pixels, after the CCC's Blinkenlights (2001)."""
+    cell_w, cell_h = (5, 3) if d.ring else (4, 4)  # one window with the wall right of and below it
+    w, h = d.cols // cell_w, d.rows // cell_h
+    pos = seconds_into(blinkenlights_background, t) / WINDOW_PATTERN_SECONDS
+    n = int(pos)
+    pattern, upcoming = (WINDOW_PATTERNS[i % len(WINDOW_PATTERNS)] for i in (n, n + 1))
+    grid, bluish = pattern(w, h, t), float(pattern is windows_evening)
+    k = 1 - (n + 1 - pos) * WINDOW_PATTERN_SECONDS  # the last second blends into the next pattern
+    if k > 0:
+        grid = [[a + (b - a) * k for a, b in zip(ra, rb)] for ra, rb in zip(grid, upcoming(w, h, t))]
+        bluish += ((upcoming is windows_evening) - bluish) * k
+    cold = mix(WINDOW_LIT, WINDOW_BLUISH, bluish)
+    lit = [[cold if scatter(x, y, 5) < 0.1 else WINDOW_LIT for x in range(w)] for y in range(h)]
+    # Behind black text, dark windows and walls glow a little, so the letters stay readable.
+    light = [text_light(level) for level in levels]
+    wall = [tuple(int(c * s) for c in mix(WINDOW_WALL, WINDOW_LIT, 0.1 * boost)) for s, boost in light]
+    frame = []
+    for y in range(d.rows):
+        wy, in_y = divmod(y, cell_h)
+        if in_y == cell_h - 1:
+            frame.append(list(wall))
+            continue
+        row = []
+        for x, (s, boost) in enumerate(light):
+            wx, in_x = divmod(x, cell_w)
+            if in_x == cell_w - 1:
+                row.append(wall[x])
+            else:
+                r, g, b = mix(WINDOW_DARK, lit[wy][wx], max(grid[wy][wx], 0.26 * boost))
+                row.append((int(r * s), int(g * s), int(b * s)))
+        frame.append(row)
+    return frame
+
+
+def fairydust_background(d, t, levels):
+    """The CCC's rocket Fairydust lifting off, trailing glitter; on the ring it flies laps instead."""
+    into = seconds_into(fairydust_background, t)
+    rows, cols = d.rows, d.cols
+    flying = max(0.0, into - LIFTOFF)
+    thrust = max(0.0, min(1.0, (into - IGNITION) / 1.5))
+    light = [text_light(level) for level in levels]
+    frame = [[mix(mix(SKY_TOP, SKY_BOTTOM, y / (rows - 1)), SKY_BEHIND_BLACK, boost) for _, boost in light]
+             for y in range(rows)]
+
+    def paint(x, y, color, k):
+        x, y = int(x // 1), int(y // 1)
+        if d.ring:
+            x %= cols
+        if 0 <= x < cols and 0 <= y < rows and k > 0:
+            frame[y][x] = mix(frame[y][x], color, min(1.0, k))
+
+    # Distance flown: speeds up for 4 seconds, then stays constant.
+    travel = flying * flying / 8 if flying < 4 else flying - 2
+    for i in range(rows * cols // 28):
+        depth = 0.4 + 0.6 * scatter(i, 3, 0)
+        x, y = scatter(i, 1, 0) * cols, scatter(i, 2, 0) * rows
+        twinkle = depth * (0.65 + 0.35 * math.sin(t * (1 + 2 * scatter(i, 4, 0)) + i))
+        if d.ring:
+            paint(x, y, STAR, twinkle)
+        else:  # the camera follows the rocket, so the stars rush down
+            y = (y + travel * 16 * depth) % rows
+            for tail in range(1 + int(2.5 * depth * min(1.0, flying / 4))):
+                paint(x, y - tail, STAR, twinkle / (1 + tail))
+
+    flicker = int(t * 15) % 9973
+    shake = flicker % 2 if thrust > 0 and flying < 1 else 0
+    if d.ring:
+        sprite = ROCKET_SIDE
+        left, top = 20 + shake + int(travel * 34), (rows - len(sprite)) // 2
+        nozzle, middle = left - 1, top + len(sprite) // 2
+        length = 1 + thrust * (5 + 4 * scatter(flicker, 1, 7))
+    else:
+        sprite = ROCKET
+        climb = min(1.0, flying / 4)
+        leaving = max(0.0, into - ROCKET_LEAVES)
+        left = (cols - len(sprite[0])) // 2 + shake
+        top = math.floor(rows - 2 - len(sprite) - 4 * climb * climb * (3 - 2 * climb) - 3 * leaving * leaving)
+        nozzle, middle = top + len(sprite), left + len(sprite[0]) // 2
+        length = 1 + thrust * (3 + 4 * scatter(flicker, 1, 7))
+        ground = rows - 2 + int(travel * 16)
+        for y in range(ground, rows):
+            for x in range(cols):
+                paint(x, y, GROUND, 1)
+        # Steam around the launch pad, turning into a big cloud at ignition.
+        spread = 7 + 17 * thrust
+        for y in range(max(0, ground - 5), min(rows, ground + 1)):
+            for x in range(cols):
+                near = 1 - abs(x - middle) / spread - (ground - y) / (2 + 4 * thrust)
+                puff = 0.5 + 0.5 * math.sin(x * 0.9 + t * 3 + math.sin(y * 1.7 - t * 2) * 2)
+                paint(x, y, SMOKE, near * (0.35 + 0.65 * puff))
+
+    # along: distance behind the nozzle, across: distance from the middle of the trail
+    def behind(along, across, color, k):
+        if d.ring:
+            paint(nozzle - along, middle + across, color, k)
+        else:
+            paint(middle + across, nozzle + along, color, k)
+
+    if flying > 0:
+        reach = min(1.0, flying / 3) * (45 if d.ring else 14)
+        for i in range(60 if d.ring else 45):
+            life = t * (0.5 + 0.5 * scatter(i, 5, 0)) + scatter(i, 6, 0)
+            age, born = life % 1, int(life) % 9973
+            across = (scatter(i, 7, born) - 0.5) * (4 + (4 if d.ring else 26) * age)
+            sparkle = 0.4 + 0.6 * scatter(i, 8, flicker)
+            behind(age * reach, across + 0.5, GLITTER[i % len(GLITTER)], (1 - age) * sparkle * 1.3)
+    if thrust > 0:
+        for along in range(int(length) + 1):
+            k = along / length
+            color = mix(FLAME[0], FLAME[1], k * 2) if k < 0.5 else mix(FLAME[1], FLAME[2], min(1.0, k * 2 - 1))
+            half = 1 if k < 0.65 else 0
+            for across in range(-half, half + 1):
+                behind(along, across, color, 1.15 - 0.6 * k)
+    for y, line in enumerate(sprite):
+        for x, c in enumerate(line):
+            if c != ".":
+                paint(left + x, top + y, ROCKET_COLORS[c], 1)
+    return [[(int(r * s), int(g * s), int(b * s)) for (r, g, b), (s, _) in zip(row, light)] for row in frame]
+
+
+BACKGROUNDS = [rainbow_background, aurora_background, matrix_background, blinkenlights_background, fairydust_background]
 
 
 def blend(old, new, k):
@@ -433,8 +672,7 @@ def blend(old, new, k):
 
 def schedule(t):
     """Return (slot, seconds into it). Slots are the backgrounds in order, then the QR phase if any."""
-    animations = BACKGROUND_INTERVAL * len(BACKGROUNDS)
-    pos = t % (animations + (QR_SECONDS if QR_CODE else 0))
+    pos = t % cycle_seconds()
     slot = min(int(pos // BACKGROUND_INTERVAL), len(BACKGROUNDS))
     return slot, pos - slot * BACKGROUND_INTERVAL
 

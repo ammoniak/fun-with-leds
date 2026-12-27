@@ -31,7 +31,9 @@ Only a 21×21 code fits, so use a short link. This writes `qr_code.txt` (needs `
 ./make_qr.sh https://is.gd/abc123
 ```
 
-Commit `qr_code.txt` to deploy it; without that file the QR phase is off. Headline, duration, brightness and
+Commit `qr_code.txt` to deploy it; if that file is missing or damaged, the QR phase is off. The script checks
+every minute that the link (including the page it redirects to) is reachable. If it isn't when the QR phase
+starts, the square display keeps animating instead. Headline, duration, brightness and
 inverted colors are the `QR_*` settings in `luxeria_display.py`.
 
 ## Deploy (leds.canihaz.cloud)

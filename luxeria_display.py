@@ -11,7 +11,9 @@ import math
 import os
 import random
 import socket
+import threading
 import time
+import urllib.request
 
 # ring=True: the pixels wrap around (round display), so noise and text wrap seamlessly.
 # text_scale: each font pixel becomes text_scale x text_scale display pixels.
@@ -49,10 +51,13 @@ MATRIX_BASE = (0, 14, 4)     # faint glow behind the rain
 
 # QR code: once every background has been shown, displays with show_qr=True show it with a headline
 # beside it. The other displays keep animating, and then the backgrounds start over on all of them.
-# The file is written by make_qr.sh; without it there is no QR phase.
+# The file is written by make_qr.sh; without a valid one there is no QR phase. If the link in it is not
+# reachable when the phase starts, those displays keep animating too.
 QR_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "qr_code.txt")
 QR_SECONDS = 15.0        # how long it is shown, including the fades (0 = off)
-QR_FADE = 1.0            # seconds to blend in and out
+QR_FADE = 1.0            # seconds to blend in and out (0 = no fade)
+QR_CHECK_INTERVAL = 60.0  # seconds between checks that the link is reachable
+QR_CHECK_TIMEOUT = 5.0   # seconds to wait for an answer
 QR_LEVEL = 160           # brightness of the lit pixels, 0-255; too bright blooms in cameras
 QR_HEADLINE = ["try", "live", "announcement"]  # one word per line; words that are too wide scroll
 QR_HEADLINE_SPEED = 15.0  # pixels per second; keep it a divisor of MAX_FPS
@@ -96,17 +101,84 @@ def render_text(text, scale):
 
 
 def load_qr(path=None):
-    """Return the QR code as rows of booleans (True = dark module), or None if there is no file."""
+    """Return (modules, link): rows of booleans (True = dark) and the link the code contains.
+
+    Returns (None, None) if there is no file or it is not a valid 21x21 code followed by its link.
+    """
     try:
-        with open(path or QR_FILE) as f:
-            lines = f.read().splitlines()
+        with open(path or QR_FILE, encoding="ascii") as f:
+            *lines, link = f.read().splitlines() or [""]
+        return parse_qr(lines), check_link(link)
     except FileNotFoundError:
-        return None
-    # qrencode's ASCII output uses two characters per module
-    return [[c == "#" for c in line.ljust(2 * len(lines))[::2]] for line in lines]
+        return None, None
+    except (OSError, ValueError) as e:
+        print(f"QR code disabled: {e}", flush=True)
+        return None, None
 
 
-QR_CODE = load_qr()
+def check_link(link):
+    if not link.lower().startswith(("http://", "https://")):
+        raise ValueError("the last line of the file is not a link")
+    return link
+
+
+def parse_qr(lines):
+    """Turn qrencode's ASCII output (two characters per module) into rows of booleans."""
+    size = 21
+    lines = [line.ljust(2 * size) for line in lines]
+    if len(lines) != size or any(len(line) != 2 * size for line in lines):
+        raise ValueError(f"the code is not {size}x{size}")
+    if any(line[::2] != line[1::2] or set(line) - set("# ") for line in lines):
+        raise ValueError("the code has unexpected characters")
+    modules = [[c == "#" for c in line[::2]] for line in lines]
+    # The fixed parts every code has: three corner squares with a light border, and the timing lines.
+    for top, left in ((0, 0), (0, size - 7), (size - 7, 0)):
+        for y in range(max(0, top - 1), min(size, top + 8)):
+            for x in range(max(0, left - 1), min(size, left + 8)):
+                ring = max(abs(y - top - 3), abs(x - left - 3))
+                if modules[y][x] != (ring in (0, 1, 3)):
+                    raise ValueError("a corner square of the code is damaged")
+    if any(modules[6][i] != (i % 2 == 0) or modules[i][6] != (i % 2 == 0) for i in range(8, size - 8)):
+        raise ValueError("a timing line of the code is damaged")
+    return modules
+
+
+QR_CODE, QR_LINK = load_qr()
+
+
+class LinkCheck:
+    """Checks in the background whether a link, including where it redirects to, is reachable."""
+
+    def __init__(self, link):
+        self.link = link
+        self.reachable = False  # until the first check succeeds
+
+    def start(self):
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def _run(self):
+        last = None
+        while True:
+            error = self.check()
+            self.reachable = error is None
+            status = error or "reachable"
+            if status != last:  # log changes only
+                print(f"QR link {self.link}: {status}", flush=True)
+            last = status
+            time.sleep(QR_CHECK_INTERVAL)
+
+    def check(self):
+        """Return None if the link works, otherwise what went wrong."""
+        # Link shorteners reject Python's default user agent.
+        request = urllib.request.Request(self.link, headers={"User-Agent": "Mozilla/5.0 (link check)"})
+        try:
+            with urllib.request.urlopen(request, timeout=QR_CHECK_TIMEOUT):
+                return None  # error statuses such as 404 raise
+        except Exception as e:  # whatever goes wrong, the link is not usable
+            return f"not reachable, hiding the QR code ({e})"
+
+
+LINK_CHECK = LinkCheck(QR_LINK)
 
 
 class QrScreen:
@@ -125,7 +197,7 @@ class QrScreen:
                 if is_dark:
                     self.base[top + y][left + x] = self.ink
         self.text_left, self.text_width = 1, left - QR_QUIET - 1
-        self.words = [render_text(word, 1)[:-1] for word in QR_HEADLINE]  # without trailing gap
+        self.words = [render_text(word, 1)[:-1] for word in QR_HEADLINE[:(rows + 1) // 8]]  # those that fit, without trailing gap
         self.text_top = (rows - (8 * len(self.words) - 1)) // 2
 
     def render(self, into):
@@ -215,6 +287,14 @@ class Display:
         self.strip = cols if ring else len(TEXT_COLORS) * (width + TEXT_GAP * text_scale)
         self.matrix_drops = self._make_matrix_drops()
         self.qr_screen = QrScreen(QR_CODE, rows, cols) if show_qr and QR_CODE else None
+        self.qr_cycle, self.qr_visible = None, False
+
+    def show_qr_now(self, t):
+        """Whether to show the code in this QR phase; decided once, when the phase starts."""
+        cycle = t // (BACKGROUND_INTERVAL * len(BACKGROUNDS) + QR_SECONDS)
+        if cycle != self.qr_cycle:
+            self.qr_cycle, self.qr_visible = cycle, LINK_CHECK.reachable
+        return self.qr_visible
 
     def _make_matrix_drops(self, seed=42):
         rnd = random.Random(seed)
@@ -370,8 +450,8 @@ def background(d, t):
 def render(d, t):
     slot, into = schedule(t)
     qr = 0.0
-    if d.qr_screen and slot == len(BACKGROUNDS):
-        qr = min(1.0, into / QR_FADE, (QR_SECONDS - into) / QR_FADE)
+    if d.qr_screen and slot == len(BACKGROUNDS) and d.show_qr_now(t):
+        qr = min(1.0, into / QR_FADE, (QR_SECONDS - into) / QR_FADE) if QR_FADE > 0 else 1.0
         if qr >= 1.0:
             return d.qr_screen.render(into)
     frame = background(d, t)
@@ -394,6 +474,8 @@ def main():
     # Frames sit on a fixed 1/MAX_FPS grid of wall-clock time, so animations step evenly
     # and all displays (and restarts) share the same schedule.
     frame_no = math.ceil((time.time() - EPOCH) * MAX_FPS)
+    if any(d.qr_screen for d in displays):
+        LINK_CHECK.start()
     last_error = {}  # display name -> time of the last logged send error
     try:
         while True:

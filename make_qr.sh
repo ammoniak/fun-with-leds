@@ -1,5 +1,5 @@
 #!/bin/sh
-# Write qr_code.txt, the 21x21 QR code shown on the square display (needs qrencode).
+# Write qr_code.txt: the 21x21 QR code shown on the square display, then the link (needs qrencode).
 # Usage: ./make_qr.sh https://is.gd/abc123
 set -eu
 [ $# -eq 1 ] || { echo "usage: $0 <short link>" >&2; exit 2; }
@@ -15,7 +15,7 @@ url="$(printf %s "$base" | tr '[:lower:]' '[:upper:]')$path"
 
 for level in M L; do  # prefer the stronger error correction if the link fits
     if code=$(qrencode -v 1 --strict-version -l "$level" -m 0 -t ASCII -o - "$url" 2>/dev/null); then
-        printf '%s\n' "$code" > "$out"
+        printf '%s\n' "$code" "$url" > "$out"
         echo "wrote $out: $url (error correction $level)"
         exit 0
     fi

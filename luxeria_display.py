@@ -2,9 +2,9 @@
 
 Each display gets one packet per frame: rows x cols x 3 bytes (R, G, B),
 sent row by row, pixel by pixel. All displays are driven from one loop with the
-same clock, so their backgrounds (rainbow, aurora, matrix rain, Blinkenlights,
-unicorn, Fairydust launch) switch together every BACKGROUND_INTERVAL seconds. The schedule
-follows the wall clock, so it stays in step across restarts.
+same clock, so their backgrounds (rainbow, aurora, matrix rain, station sign,
+Blinkenlights, unicorn, Fairydust launch) switch together every BACKGROUND_INTERVAL
+seconds. The schedule follows the wall clock, so it stays in step across restarts.
 """
 import colorsys
 import math
@@ -51,6 +51,73 @@ MATRIX_GAP = (2, 14)         # empty rows between drops in the same column, min/
 MATRIX_HEAD = (170, 255, 170)  # bright, nearly white leading pixel
 MATRIX_TRAIL_COLOR = (0, 230, 60)
 MATRIX_BASE = (0, 14, 4)     # faint glow behind the rain
+
+# Transalpin: a Swiss station sign, red with the CCC's Chaosknoten on the left and the name on blue.
+# It stands still for SIGN_HOLD seconds, then scrolls at the speed of the text.
+SIGN_RED, SIGN_BLUE, SIGN_WHITE = (205, 0, 10), (8, 20, 125), (255, 255, 255)
+SIGN_HOLD = 3.0
+SIGN_NAME = [
+    "###########.................................................###.............###...........",
+    "###########.................................................###.............###...........",
+    "###########.................................................###...........................",
+    "....###.....###.##...#####...###.####....######.....#####...###..###.###....###..###.####.",
+    "....###.....######..#######..#########..########...#######..###..########...###..#########",
+    "....###.....####...##...###..####..###..###..###..##...###..###..####.####..###..####..###",
+    "....###.....###........####..###...###..####..........####..###..###...###..###..###...###",
+    "....###.....###......######..###...###...#####......######..###..###...###..###..###...###",
+    "....###.....###.....###.###..###...###....#####....###.###..###..###...###..###..###...###",
+    "....###.....###....###..###..###...###......####..###..###..###..###...###..###..###...###",
+    "....###.....###....###..###..###...###..###..###..###..###..###..####.####..###..###...###",
+    "....###.....###....########..###...###..########..########..###..########...###..###...###",
+    "....###.....###.....####.###.###...###...######....####.###.###..###.###....###..###...###",
+    ".................................................................###......................",
+    ".................................................................###......................",
+    ".................................................................###......................",
+    ".................................................................###......................",
+]
+SIGN_ICON = [
+    ".###########................",
+    "##.........##...............",
+    "#....#...#..#.....#.#.......",
+    "#.....#..#.........#.#.#....",
+    "#......##############.##....",
+    "#...................#####...",
+    "#......###############.##...",
+    "#.....#..#.........##.###...",
+    "#....#...#..#.......###.#...",
+    "##.........##........#.##...",
+    ".###########..........###...",
+    "......................#.##..",
+    ".....................##..###",
+    ".....................#.#.#..",
+    "....................#..#.#..",
+    "....................#.#..#..",
+    "......................#.#...",
+    "...................##.#.....",
+    "......................#.....",
+    ".......................#....",
+]
+# for displays with few rows
+SIGN_NAME_SMALL = [
+    "#####...........................#........#......",
+    "..#.............................#...............",
+    "..#....##..###..###...###..###..#..###...#..###.",
+    "..#....#.....#..#..#.#.......#..#..#..#..#..#..#",
+    "..#....#...###..#..#..##...###..#..#..#..#..#..#",
+    "..#....#..#..#..#..#....#.#..#..#..#..#..#..#..#",
+    "..#....#..####..#..#.###..####..#..###...#..#..#",
+    "...................................#............",
+    "...................................#............",
+]
+SIGN_ICON_SMALL = [
+    "#####........",
+    "#.#.#..#.#...",
+    "#..########..",
+    "#.#.#....##..",
+    "#####....#.#.",
+    "........#.#..",
+    "..........#..",
+]
 
 # Blinkenlights: windows of a building used as big pixels, showing one pattern after another.
 WINDOW_PATTERN_SECONDS = 7.5
@@ -376,6 +443,7 @@ class Display:
         self.strip = cols if ring else len(TEXT_COLORS) * (width + TEXT_GAP * text_scale)
         self.matrix_drops = self._make_matrix_drops()
         self.qr_screen = QrScreen(QR_CODE, rows, cols) if show_qr and QR_CODE else None
+        self.sign = station_sign(self)
         self.qr_cycle, self.qr_visible = None, False
 
     def show_qr_now(self, t):
@@ -762,8 +830,35 @@ def unicorn_background(d, t, levels):
     return [[(int(r * s), int(g * s), int(b * s)) for (r, g, b), (s, _) in zip(row, light)] for row in frame]
 
 
-BACKGROUNDS = [rainbow_background, aurora_background, matrix_background,
+def station_sign(d):
+    """The whole sign as rows of colors; on the ring exactly one lap long."""
+    small = d.rows < len(SIGN_ICON)
+    icon, name = (SIGN_ICON_SMALL, SIGN_NAME_SMALL) if small else (SIGN_ICON, SIGN_NAME)
+    pad, gap = (2, 5) if small else (3, 8)  # around the icon, around the name
+    red = len(icon[0]) + 2 * pad
+    width = d.cols if d.ring else red + 2 * gap + len(name[0])
+    sign = [[SIGN_RED] * red + [SIGN_BLUE] * (width - red) for _ in range(d.rows)]
+    below = 2 if small else 4  # rows of the "p" below the baseline; the name is centered without them
+    for shape, left, extra in ((icon, pad, 0), (name, red + gap, below)):
+        top = min(d.rows - len(shape), (d.rows - len(shape) + extra) // 2)
+        for y, line in enumerate(shape):
+            for x, c in enumerate(line):
+                if c == "#":
+                    sign[top + y][left + x] = SIGN_WHITE
+    return sign
+
+
+def transalpin_background(d, t, levels):
+    """Swiss station sign for "Transalpin", without the scrolling text on top."""
+    # Position from the frame number, like the text, so it moves in even steps.
+    frame = max(0, round((seconds_into(transalpin_background, t) - SIGN_HOLD) * MAX_FPS))
+    shift = math.floor(frame * abs(SCROLL_SPEED) * d.text_scale / MAX_FPS) % len(d.sign[0])
+    return [[row[(x + shift) % len(row)] for x in range(d.cols)] for row in d.sign]
+
+
+BACKGROUNDS = [rainbow_background, aurora_background, matrix_background, transalpin_background,
                blinkenlights_background, unicorn_background, fairydust_background]
+WITHOUT_TEXT = {transalpin_background}  # shown without the scrolling text
 
 
 def blend(old, new, k):
@@ -780,17 +875,24 @@ def schedule(t):
     return slot, pos - slot * BACKGROUND_INTERVAL
 
 
-def background(d, t):
-    """Current background; switches every BACKGROUND_INTERVAL with a crossfade."""
+def scene(d, t):
+    """Current background with its text; switches every BACKGROUND_INTERVAL with a crossfade."""
     levels = d.column_levels(t)
+
+    def with_text(background):
+        frame = background(d, t, levels)
+        if background not in WITHOUT_TEXT:
+            d.draw_text(frame, t)
+        return frame
+
     slot, into = schedule(t)
     # The first background already starts during the QR phase, so it needs no crossfade after it.
     current = BACKGROUNDS[slot % len(BACKGROUNDS)]
     already_running = slot == 0 and QR_CODE and QR_SECONDS >= BACKGROUND_CROSSFADE
     if into >= BACKGROUND_CROSSFADE or len(BACKGROUNDS) == 1 or already_running:
-        return current(d, t, levels)
+        return with_text(current)
     previous = BACKGROUNDS[(slot - 1) % len(BACKGROUNDS)]
-    return blend(previous(d, t, levels), current(d, t, levels), into / BACKGROUND_CROSSFADE)
+    return blend(with_text(previous), with_text(current), into / BACKGROUND_CROSSFADE)
 
 
 def render(d, t):
@@ -800,8 +902,7 @@ def render(d, t):
         qr = min(1.0, into / QR_FADE, (QR_SECONDS - into) / QR_FADE) if QR_FADE > 0 else 1.0
         if qr >= 1.0:
             return d.qr_screen.render(into)
-    frame = background(d, t)
-    d.draw_text(frame, t)
+    frame = scene(d, t)
     return blend(frame, d.qr_screen.render(into), qr) if qr > 0 else frame
 
 

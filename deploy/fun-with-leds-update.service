@@ -1,0 +1,8 @@
+[Unit]
+Description=Pull fun-with-leds from GitHub and restart the displays on changes
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh /home/debian/fun-with-leds/deploy/update.sh

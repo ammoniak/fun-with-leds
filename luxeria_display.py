@@ -17,9 +17,12 @@ import urllib.request
 
 # ring=True: the pixels wrap around (round display), so noise and text wrap seamlessly.
 # text_scale: each font pixel becomes text_scale x text_scale display pixels.
+# black_edge: lit pixels glow into unlit ones, so black letters look thinner than white ones of the same
+# shape. To even that out, background pixels touching a black letter are multiplied by this
+# (0 = black, heaviest letters; 1 = unchanged). Too low fills in the small letters of the round display.
 DISPLAYS = [
-    dict(name="round", host="151.218.14.87", port=54321, rows=9, cols=110, ring=True, text_scale=1, show_qr=False),
-    dict(name="square", host="151.218.14.75", port=54321, rows=24, cols=48, ring=False, text_scale=2, show_qr=True),
+    dict(name="round", host="151.218.14.87", port=54321, rows=9, cols=110, ring=True, text_scale=1, black_edge=0.6, show_qr=False),
+    dict(name="square", host="151.218.14.75", port=54321, rows=24, cols=48, ring=False, text_scale=2, black_edge=0.35, show_qr=True),
 ]
 MAX_FPS = 30
 
@@ -31,7 +34,7 @@ SCROLL_SPEED = -15.0
 TEXT_GAP = 12            # flat displays: font pixels between the end of one copy and the next
 BACKGROUND_LEVEL = 0.6   # middle ground so both white and black text stand out
 # Background level right behind a copy, per text color; colors not listed use BACKGROUND_LEVEL.
-TEXT_BACKGROUND = {(255, 255, 255): 0.3}
+TEXT_BACKGROUND = {(255, 255, 255): 0.3, (0, 0, 0): 0.9}
 TEXT_BACKGROUND_FADE = 6  # font pixels over which that level blends back into BACKGROUND_LEVEL
 NOISE_SPEED = 0.08       # how fast the noise field evolves
 HUE_DRIFT = 0.015        # full hue cycles per second
@@ -264,7 +267,7 @@ class Display:
     RING_RADIUS = 1.6   # noise-space radius of the round display
     FLAT_SCALE = 0.09   # noise-space units per pixel on a flat display (similar detail as the ring)
 
-    def __init__(self, name, host, port, rows, cols, ring, text_scale, show_qr=False):
+    def __init__(self, name, host, port, rows, cols, ring, text_scale, black_edge=1.0, show_qr=False):
         self.name, self.addr = name, (host, port)
         self.rows, self.cols, self.ring = rows, cols, ring
         # Noise coordinates per pixel: (nx, ny) plus a per-row offset along z.
@@ -280,9 +283,13 @@ class Display:
             self.row_z = [0.0] * rows
             self.hue_pos = [[0.7 * x / cols + 0.3 * y / rows for x in range(cols)] for y in range(rows)]
         # Text: copies laid out along a looping strip; screen column x shows strip position x.
-        self.text_scale = text_scale
+        self.text_scale, self.black_edge = text_scale, black_edge
         self.text_columns = render_text(TEXT, text_scale)
         self.text_top = (rows - 7 * text_scale) // 2
+        # Background pixels directly beside a letter pixel, as (column, row) relative to the text.
+        lit = {(i, y) for i, column in enumerate(self.text_columns) for y, on in enumerate(column) if on}
+        beside = {(i + dx, y + dy) for i, y in lit for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))} - lit
+        self.text_edge = [(i, y) for i, y in sorted(beside) if 0 <= self.text_top + y < rows]
         width = len(self.text_columns)
         self.strip = cols if ring else len(TEXT_COLORS) * (width + TEXT_GAP * text_scale)
         self.matrix_drops = self._make_matrix_drops()
@@ -335,6 +342,12 @@ class Display:
     def draw_text(self, frame, t):
         """Overlay each text copy; columns that scroll off the screen wrap via the strip."""
         for start, color in self.text_starts(t):
+            if color == (0, 0, 0) and self.black_edge != 1.0:
+                for i, y in self.text_edge:
+                    x = (start + i) % self.strip
+                    if x < self.cols:
+                        row = frame[self.text_top + y]
+                        row[x] = tuple(int(c * self.black_edge) for c in row[x])
             for i, column in enumerate(self.text_columns):
                 x = (start + i) % self.strip
                 if x >= self.cols:

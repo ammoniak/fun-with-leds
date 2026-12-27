@@ -25,6 +25,7 @@ MAX_FPS = 30
 
 TEXT = "Luxeria"
 TEXT_COLORS = [(255, 255, 255), (0, 0, 0)]  # one copy per color, spread evenly along the scroll
+TEXT_SHIFT = [0, -1]     # display pixels to move each copy from its even spacing; negative = left
 # Font pixels per second (sign sets direction). Keep SCROLL_SPEED * text_scale a divisor of
 # MAX_FPS (e.g. 15 at 30 fps: one step every 2 frames), otherwise the steps come unevenly.
 SCROLL_SPEED = -15.0
@@ -310,8 +311,8 @@ class Display:
         # Position from the frame number, not the exact time, so every frame steps evenly.
         frame = round(t * MAX_FPS)
         offset = math.floor(frame * SCROLL_SPEED * self.text_scale / MAX_FPS)
-        return [(offset + copy * self.strip // len(TEXT_COLORS), color)
-                for copy, color in enumerate(TEXT_COLORS)]
+        return [(offset + copy * self.strip // len(TEXT_COLORS) + shift, color)
+                for copy, (color, shift) in enumerate(zip(TEXT_COLORS, TEXT_SHIFT))]
 
     def column_levels(self, t):
         """Background brightness per column, darker/lighter behind copies listed in TEXT_BACKGROUND."""

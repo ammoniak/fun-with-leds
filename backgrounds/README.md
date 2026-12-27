@@ -1,0 +1,28 @@
+# Backgrounds
+
+Every `.py` file in this directory is one background animation. `luxeria_display.py` reads them at
+start and shows them in the order of their file names, so the number in front sets the order
+(`10_rainbow.py` before `20_aurora.py`). Files starting with `_` are left out, and so is a file that
+fails to load (the log says why).
+
+To add one, put a file here that defines:
+
+```python
+def render(d, t, levels, into):
+    return [[(r, g, b) for x in range(d.cols)] for y in range(d.rows)]
+```
+
+- `d`: the display. `d.rows`, `d.cols`, `d.ring` (True on the round display, where column
+  `d.cols - 1` is next to column 0), and for Perlin noise `d.coords`, `d.row_z`, `d.hue_pos`.
+  To move in step with the text: `d.fps`, `d.scroll_speed` and `d.text_scale`.
+- `t`: seconds on the shared clock. Derive all movement from it, not from a counter of your own,
+  so both displays and restarts stay in step.
+- `levels`: brightness per column, 0.6 normally, down to 0.3 behind the white text and up to 0.9
+  behind the black text. Use it so the text stays readable (`text_light` in `luxeria/gfx.py` helps).
+- `into`: seconds since this background started, for animations that tell a story.
+
+Return `d.rows` rows of `d.cols` pixels, each an `(r, g, b)` tuple of ints from 0 to 255.
+Helpers such as `mix`, `scatter` and `PERLIN` are in `luxeria/gfx.py`.
+
+Set `SHOW_TEXT = False` in the file to show the background without the scrolling text
+(as `40_transalpin.py` does).

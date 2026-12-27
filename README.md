@@ -14,7 +14,18 @@ that switch every 30 seconds with a 3 second crossfade: a Perlin-noise rainbow, 
 matrix-style digital rain, a Swiss station sign saying "Transalpin" (without the Luxeria text), a building with blinking windows (after the CCC's Blinkenlights), a
 unicorn puking a rainbow and the launch of the CCC rocket Fairydust. Both displays are driven from one loop at 24 fps, and the schedule
 follows the wall clock, so they switch backgrounds at the same moment. Plain Python 3, no
-dependencies. Settings (displays, text, colors, speeds, interval) are at the top of the script.
+dependencies. Settings (displays, text, speeds, interval) are at the top of the script.
+
+## Layout
+
+| Path | Contents |
+|---|---|
+| `luxeria_display.py` | settings, text, schedule and the loop that sends the frames; this is what you start |
+| `backgrounds/` | one file per background, shown in the order of their file names; see `backgrounds/README.md` for adding one |
+| `luxeria/font.py` | pixel font |
+| `luxeria/gfx.py` | helpers for the backgrounds (Perlin noise, color mixing) |
+| `luxeria/qr.py` | QR code phase and its settings |
+| `luxeria/loader.py` | reads the backgrounds |
 
 ## Run
 
@@ -35,7 +46,7 @@ Only a 21×21 code fits, so use a short link. This writes `qr_code.txt` (needs `
 Commit `qr_code.txt` to deploy it; if that file is missing or damaged, the QR phase is off. The script checks
 every minute that the link (including the page it redirects to) is reachable. If it isn't when the QR phase
 starts, the square display keeps animating instead. Headline, duration, brightness and
-inverted colors are the `QR_*` settings in `luxeria_display.py`.
+inverted colors are the `QR_*` settings in `luxeria/qr.py`.
 
 ## Deploy (leds.canihaz.cloud)
 

@@ -21,6 +21,19 @@ dependencies. Settings (displays, text, colors, speeds, interval) are at the top
 python3 luxeria_display.py
 ```
 
+## QR code
+
+After all three backgrounds, the square display shows a QR code with a headline for 15 seconds, while
+the round one keeps animating. Then the backgrounds start over on both.
+Only a 21×21 code fits, so use a short link. This writes `qr_code.txt` (needs `qrencode`):
+
+```sh
+./make_qr.sh https://is.gd/abc123
+```
+
+Commit `qr_code.txt` to deploy it; without that file the QR phase is off. Headline, duration, brightness and
+inverted colors are the `QR_*` settings in `luxeria_display.py`.
+
 ## Deploy (leds.canihaz.cloud)
 
 Push to `main`. The VM checks GitHub every 15 seconds (`fun-with-leds-update.timer`), and on new

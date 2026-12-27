@@ -8,6 +8,7 @@ stays in step across restarts.
 """
 import colorsys
 import math
+import os
 import random
 import socket
 import time
@@ -15,8 +16,8 @@ import time
 # ring=True: the pixels wrap around (round display), so noise and text wrap seamlessly.
 # text_scale: each font pixel becomes text_scale x text_scale display pixels.
 DISPLAYS = [
-    dict(name="round", host="151.218.14.87", port=54321, rows=9, cols=110, ring=True, text_scale=1),
-    dict(name="square", host="151.218.14.75", port=54321, rows=24, cols=48, ring=False, text_scale=2),
+    dict(name="round", host="151.218.14.87", port=54321, rows=9, cols=110, ring=True, text_scale=1, show_qr=False),
+    dict(name="square", host="151.218.14.75", port=54321, rows=24, cols=48, ring=False, text_scale=2, show_qr=True),
 ]
 MAX_FPS = 30
 
@@ -46,6 +47,19 @@ MATRIX_HEAD = (170, 255, 170)  # bright, nearly white leading pixel
 MATRIX_TRAIL_COLOR = (0, 230, 60)
 MATRIX_BASE = (0, 14, 4)     # faint glow behind the rain
 
+# QR code: once every background has been shown, displays with show_qr=True show it with a headline
+# beside it. The other displays keep animating, and then the backgrounds start over on all of them.
+# The file is written by make_qr.sh; without it there is no QR phase.
+QR_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "qr_code.txt")
+QR_SECONDS = 15.0        # how long it is shown, including the fades (0 = off)
+QR_FADE = 1.0            # seconds to blend in and out
+QR_LEVEL = 160           # brightness of the lit pixels, 0-255; too bright blooms in cameras
+QR_HEADLINE = ["try", "live", "announcement"]  # one word per line; words that are too wide scroll
+QR_HEADLINE_SPEED = 15.0  # pixels per second; keep it a divisor of MAX_FPS
+QR_MARGIN = 2            # columns right of the code
+QR_QUIET = 3             # columns kept clear between headline and code
+QR_INVERTED = False      # True: lit code on black, for displays with a dark surround
+
 # 5x7 glyphs, one string per row, '#' = lit.
 FONT = {
     "L": ["#....", "#....", "#....", "#....", "#....", "#....", "#####"],
@@ -55,6 +69,14 @@ FONT = {
     "r": [".....", ".....", "#.##.", "##..#", "#....", "#....", "#...."],
     "i": ["..#..", ".....", ".##..", "..#..", "..#..", "..#..", ".###."],
     "a": [".....", ".....", ".###.", "....#", ".####", "#...#", ".####"],
+    "c": [".....", ".....", ".###.", "#....", "#....", "#...#", ".###."],
+    "l": ["##.", ".#.", ".#.", ".#.", ".#.", ".#.", "###"],
+    "m": [".....", ".....", "##.#.", "#.#.#", "#.#.#", "#.#.#", "#.#.#"],
+    "n": [".....", ".....", "#.##.", "##..#", "#...#", "#...#", "#...#"],
+    "o": [".....", ".....", ".###.", "#...#", "#...#", "#...#", ".###."],
+    "t": [".#...", ".#...", "###..", ".#...", ".#...", ".#..#", "..##."],
+    "v": [".....", ".....", "#...#", "#...#", "#...#", ".#.#.", "..#.."],
+    "y": [".....", ".....", "#...#", "#...#", ".####", "....#", ".###."],
     " ": [".....", ".....", ".....", ".....", ".....", ".....", "....."],
 }
 
@@ -71,6 +93,56 @@ def render_text(text, scale):
             columns.extend([column] * scale)
         columns.extend([[False] * (7 * scale)] * scale)  # letter spacing
     return columns
+
+
+def load_qr(path=None):
+    """Return the QR code as rows of booleans (True = dark module), or None if there is no file."""
+    try:
+        with open(path or QR_FILE) as f:
+            lines = f.read().splitlines()
+    except FileNotFoundError:
+        return None
+    # qrencode's ASCII output uses two characters per module
+    return [[c == "#" for c in line.ljust(2 * len(lines))[::2]] for line in lines]
+
+
+QR_CODE = load_qr()
+
+
+class QrScreen:
+    """The QR code at one pixel per module on the right, the headline to its left."""
+
+    def __init__(self, modules, rows, cols):
+        size = len(modules)
+        if size > min(rows, cols) or any(len(row) != size for row in modules):
+            raise ValueError(f"QR code ({size} modules) is malformed or does not fit {rows}x{cols}")
+        lit, off = (QR_LEVEL,) * 3, (0, 0, 0)
+        self.ink, paper = (lit, off) if QR_INVERTED else (off, lit)
+        self.base = [[paper] * cols for _ in range(rows)]
+        top, left = (rows - size) // 2, cols - size - QR_MARGIN
+        for y, row in enumerate(modules):
+            for x, is_dark in enumerate(row):
+                if is_dark:
+                    self.base[top + y][left + x] = self.ink
+        self.text_left, self.text_width = 1, left - QR_QUIET - 1
+        self.words = [render_text(word, 1)[:-1] for word in QR_HEADLINE]  # without trailing gap
+        self.text_top = (rows - (8 * len(self.words) - 1)) // 2
+
+    def render(self, into):
+        """Frame at `into` seconds after the start of the QR phase."""
+        frame = [list(row) for row in self.base]
+        step = math.floor(round(into * MAX_FPS) * QR_HEADLINE_SPEED / MAX_FPS)
+        for line, columns in enumerate(self.words):
+            if len(columns) <= self.text_width:
+                shift = (self.text_width - len(columns)) // 2
+            else:  # enter from the right, leave to the left, repeat
+                shift = self.text_width - step % (self.text_width + len(columns))
+            for i, column in enumerate(columns):
+                if 0 <= shift + i < self.text_width:
+                    for y, on in enumerate(column):
+                        if on:
+                            frame[self.text_top + 8 * line + y][self.text_left + shift + i] = self.ink
+        return frame
 
 
 class Perlin3D:
@@ -120,7 +192,7 @@ class Display:
     RING_RADIUS = 1.6   # noise-space radius of the round display
     FLAT_SCALE = 0.09   # noise-space units per pixel on a flat display (similar detail as the ring)
 
-    def __init__(self, name, host, port, rows, cols, ring, text_scale):
+    def __init__(self, name, host, port, rows, cols, ring, text_scale, show_qr=False):
         self.name, self.addr = name, (host, port)
         self.rows, self.cols, self.ring = rows, cols, ring
         # Noise coordinates per pixel: (nx, ny) plus a per-row offset along z.
@@ -142,6 +214,7 @@ class Display:
         width = len(self.text_columns)
         self.strip = cols if ring else len(TEXT_COLORS) * (width + TEXT_GAP * text_scale)
         self.matrix_drops = self._make_matrix_drops()
+        self.qr_screen = QrScreen(QR_CODE, rows, cols) if show_qr and QR_CODE else None
 
     def _make_matrix_drops(self, seed=42):
         rnd = random.Random(seed)
@@ -266,26 +339,44 @@ def matrix_background(d, t, levels):
 BACKGROUNDS = [rainbow_background, aurora_background, matrix_background]
 
 
-def background(d, t):
-    """Current background; switches every BACKGROUND_INTERVAL with a crossfade."""
-    levels = d.column_levels(t)
-    slot = int(t // BACKGROUND_INTERVAL)
-    current = BACKGROUNDS[slot % len(BACKGROUNDS)]
-    into = t - slot * BACKGROUND_INTERVAL
-    if into >= BACKGROUND_CROSSFADE or len(BACKGROUNDS) == 1:
-        return current(d, t, levels)
-    previous = BACKGROUNDS[(slot - 1) % len(BACKGROUNDS)]
-    k = into / BACKGROUND_CROSSFADE
+def blend(old, new, k):
+    """Smoothly mix two frames, k from 0 (old) to 1 (new)."""
     k = k * k * (3 - 2 * k)  # smoothstep
-    old, new = previous(d, t, levels), current(d, t, levels)
     return [[tuple(int(a + (b - a) * k) for a, b in zip(po, pn)) for po, pn in zip(ro, rn)]
             for ro, rn in zip(old, new)]
 
 
+def schedule(t):
+    """Return (slot, seconds into it). Slots are the backgrounds in order, then the QR phase if any."""
+    animations = BACKGROUND_INTERVAL * len(BACKGROUNDS)
+    pos = t % (animations + (QR_SECONDS if QR_CODE else 0))
+    slot = min(int(pos // BACKGROUND_INTERVAL), len(BACKGROUNDS))
+    return slot, pos - slot * BACKGROUND_INTERVAL
+
+
+def background(d, t):
+    """Current background; switches every BACKGROUND_INTERVAL with a crossfade."""
+    levels = d.column_levels(t)
+    slot, into = schedule(t)
+    # The first background already starts during the QR phase, so it needs no crossfade after it.
+    current = BACKGROUNDS[slot % len(BACKGROUNDS)]
+    already_running = slot == 0 and QR_CODE and QR_SECONDS >= BACKGROUND_CROSSFADE
+    if into >= BACKGROUND_CROSSFADE or len(BACKGROUNDS) == 1 or already_running:
+        return current(d, t, levels)
+    previous = BACKGROUNDS[(slot - 1) % len(BACKGROUNDS)]
+    return blend(previous(d, t, levels), current(d, t, levels), into / BACKGROUND_CROSSFADE)
+
+
 def render(d, t):
+    slot, into = schedule(t)
+    qr = 0.0
+    if d.qr_screen and slot == len(BACKGROUNDS):
+        qr = min(1.0, into / QR_FADE, (QR_SECONDS - into) / QR_FADE)
+        if qr >= 1.0:
+            return d.qr_screen.render(into)
     frame = background(d, t)
     d.draw_text(frame, t)
-    return frame
+    return blend(frame, d.qr_screen.render(into), qr) if qr > 0 else frame
 
 
 def send_frame(sock, d, frame):

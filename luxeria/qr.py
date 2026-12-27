@@ -12,7 +12,7 @@ from luxeria.font import render_text
 # The file is written by make_qr.sh; without a valid one there is no QR phase. If the link in it is not
 # reachable when the phase starts, those displays keep animating too.
 QR_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "qr_code.txt")
-QR_AFTER = [3, 5, 7]     # show it after this many backgrounds, counted from the first one
+QR_AFTER = [3, 5, 8]     # show it after this many backgrounds, counted from the first one
 QR_SECONDS = 15.0        # how long it is shown, including the fades (0 = off)
 QR_FADE = 1.0            # seconds to blend in and out (0 = no fade)
 QR_CHECK_INTERVAL = 60.0  # seconds between checks that the link is reachable

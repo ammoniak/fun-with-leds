@@ -17,9 +17,11 @@ import urllib.request
 
 # ring=True: the pixels wrap around (round display), so noise and text wrap seamlessly.
 # text_scale: each font pixel becomes text_scale x text_scale display pixels.
+# black_widen: pixels added to the right of every black stroke. While the text scrolls, the eye blends
+# successive frames, which makes light strokes wider and dark ones narrower by the pixels moved per frame.
 DISPLAYS = [
     dict(name="round", host="151.218.14.87", port=54321, rows=9, cols=110, ring=True, text_scale=1, show_qr=False),
-    dict(name="square", host="151.218.14.75", port=54321, rows=24, cols=48, ring=False, text_scale=2, show_qr=True),
+    dict(name="square", host="151.218.14.75", port=54321, rows=24, cols=48, ring=False, text_scale=2, black_widen=1, show_qr=True),
 ]
 MAX_FPS = 30
 
@@ -265,7 +267,7 @@ class Display:
     RING_RADIUS = 1.6   # noise-space radius of the round display
     FLAT_SCALE = 0.09   # noise-space units per pixel on a flat display (similar detail as the ring)
 
-    def __init__(self, name, host, port, rows, cols, ring, text_scale, show_qr=False):
+    def __init__(self, name, host, port, rows, cols, ring, text_scale, black_widen=0, show_qr=False):
         self.name, self.addr = name, (host, port)
         self.rows, self.cols, self.ring = rows, cols, ring
         # Noise coordinates per pixel: (nx, ny) plus a per-row offset along z.
@@ -283,6 +285,8 @@ class Display:
         # Text: copies laid out along a looping strip; screen column x shows strip position x.
         self.text_scale = text_scale
         self.text_columns = render_text(TEXT, text_scale)
+        self.black_columns = [[any(lit) for lit in zip(*self.text_columns[max(0, i - black_widen):i + 1])]
+                              for i in range(len(self.text_columns))]
         self.text_top = (rows - 7 * text_scale) // 2
         width = len(self.text_columns)
         self.strip = cols if ring else len(TEXT_COLORS) * (width + TEXT_GAP * text_scale)
@@ -336,7 +340,7 @@ class Display:
     def draw_text(self, frame, t):
         """Overlay each text copy; columns that scroll off the screen wrap via the strip."""
         for start, color in self.text_starts(t):
-            for i, column in enumerate(self.text_columns):
+            for i, column in enumerate(self.black_columns if color == (0, 0, 0) else self.text_columns):
                 x = (start + i) % self.strip
                 if x >= self.cols:
                     continue

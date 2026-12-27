@@ -22,7 +22,9 @@ MAX_FPS = 30
 
 TEXT = "Luxeria"
 TEXT_COLORS = [(255, 255, 255), (0, 0, 0)]  # one copy per color, spread evenly along the scroll
-SCROLL_SPEED = -12.0     # font pixels per second (sign sets direction)
+# Font pixels per second (sign sets direction). Keep SCROLL_SPEED * text_scale a divisor of
+# MAX_FPS (e.g. 15 at 30 fps: one step every 2 frames), otherwise the steps come unevenly.
+SCROLL_SPEED = -15.0
 TEXT_GAP = 12            # flat displays: font pixels between the end of one copy and the next
 BACKGROUND_LEVEL = 0.6   # middle ground so both white and black text stand out
 # Background level right behind a copy, per text color; colors not listed use BACKGROUND_LEVEL.
@@ -152,7 +154,9 @@ class Display:
 
     def text_starts(self, t):
         """Strip position of each text copy's first column, paired with its color."""
-        offset = int(t * SCROLL_SPEED * self.text_scale)
+        # Position from the frame number, not the exact time, so every frame steps evenly.
+        frame = round(t * MAX_FPS)
+        offset = math.floor(frame * SCROLL_SPEED * self.text_scale / MAX_FPS)
         return [(offset + copy * self.strip // len(TEXT_COLORS), color)
                 for copy, color in enumerate(TEXT_COLORS)]
 
@@ -296,12 +300,13 @@ def send_frame(sock, d, frame):
 def main():
     displays = [Display(**cfg) for cfg in DISPLAYS]
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    frame_time = 1.0 / MAX_FPS
-    next_frame = time.perf_counter()
+    # Frames sit on a fixed 1/MAX_FPS grid of wall-clock time, so animations step evenly
+    # and all displays (and restarts) share the same schedule.
+    frame_no = math.ceil((time.time() - EPOCH) * MAX_FPS)
     last_error = {}  # display name -> time of the last logged send error
     try:
         while True:
-            t = time.time() - EPOCH  # shared by all displays, so they switch backgrounds together
+            t = frame_no / MAX_FPS  # shared by all displays, so they switch backgrounds together
             for d in displays:
                 try:
                     send_frame(sock, d, render(d, t))
@@ -309,12 +314,13 @@ def main():
                     if t - last_error.get(d.name, -1e9) > 60:
                         print(f"{d.name}: {e}", flush=True)
                         last_error[d.name] = t
-            next_frame += frame_time
-            delay = next_frame - time.perf_counter()
+            frame_no += 1
+            delay = frame_no / MAX_FPS - (time.time() - EPOCH)
             if delay > 0:
                 time.sleep(delay)
-            else:
-                next_frame = time.perf_counter()  # fell behind; don't burst to catch up
+            elif delay < -1.0 / MAX_FPS:
+                # more than a frame behind: skip ahead rather than bursting to catch up
+                frame_no = math.ceil((time.time() - EPOCH) * MAX_FPS)
     except KeyboardInterrupt:
         pass
     finally:

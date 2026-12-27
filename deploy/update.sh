@@ -1,6 +1,7 @@
 #!/bin/sh
 # Pull new commits from GitHub; on changes, refresh the systemd units and restart the displays.
-# Runs as root from fun-with-leds-update.timer.
+# Runs as root from fun-with-leds-update.timer, from an installed copy (/usr/local/sbin/fun-with-leds-update)
+# so a commit that breaks or removes this file can't stop future updates.
 set -eu
 
 REPO=/home/debian/fun-with-leds
@@ -27,5 +28,12 @@ for unit in $UNITS; do
     fi
 done
 [ "$reload" = yes ] && systemctl daemon-reload
+
+# Refresh the installed copy of this script for the next run (only if the new one parses).
+if [ -f "$REPO/deploy/update.sh" ] && sh -n "$REPO/deploy/update.sh" \
+        && ! cmp -s "$REPO/deploy/update.sh" /usr/local/sbin/fun-with-leds-update; then
+    install -m 755 "$REPO/deploy/update.sh" /usr/local/sbin/fun-with-leds-update
+    echo "installed update.sh"
+fi
 
 systemctl restart luxeria-display.service

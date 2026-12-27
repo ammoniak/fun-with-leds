@@ -39,6 +39,7 @@ One-time setup on a fresh VM:
 sudo apt-get install -y git python3
 git clone https://github.com/ammoniak/fun-with-leds.git ~/fun-with-leds
 sudo install -m 644 ~/fun-with-leds/deploy/*.service ~/fun-with-leds/deploy/*.timer /etc/systemd/system/
+sudo install -m 755 ~/fun-with-leds/deploy/update.sh /usr/local/sbin/fun-with-leds-update
 sudo systemctl daemon-reload
 sudo systemctl enable --now luxeria-display fun-with-leds-update.timer
 ```

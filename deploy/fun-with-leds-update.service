@@ -5,4 +5,4 @@ After=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=/bin/sh /home/debian/fun-with-leds/deploy/update.sh
+ExecStart=/usr/local/sbin/fun-with-leds-update

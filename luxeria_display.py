@@ -220,7 +220,7 @@ def scene_or_waves(d, t):
     strength = SPEAKER.strength(t)
     if strength <= 0:
         return scene(d, t)
-    waves = d.speaker_screen.render(t, SPEAKER.shown[2])
+    waves = d.speaker_screen.render(t, *SPEAKER.shown[2:])
     return blend(scene(d, t), waves, strength) if strength < 1 else waves
 
 

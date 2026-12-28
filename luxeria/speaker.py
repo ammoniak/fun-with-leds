@@ -1,6 +1,6 @@
 """Sound waves on the displays while the loudspeaker behind the QR code is playing something.
 
-They come out of a loudspeaker, or out of a talking face if it is a voice.
+They come out of a loudspeaker, or out of a talking face if it is a voice. Explosions get their own animation (explosion.py).
 """
 import colorsys
 import http.client
@@ -12,6 +12,7 @@ import time
 import urllib.parse
 import urllib.request
 
+from luxeria.explosion import EXPLOSION_SECONDS, ExplosionScreen
 from luxeria.gfx import scatter
 
 SPEAKER_ENABLED = True
@@ -26,6 +27,8 @@ SPEAKER_FADE = 0.4       # seconds to blend in and out
 WAVE_SPEED = 16.0        # pixels per second
 WAVE_LENGTH = 9.0        # pixels from one wave to the next
 VOICES = ("live", "message", "speech")  # shown as a face: live speech, voice messages, typed announcements
+# Clips with one of these in their name get the explosion.
+EXPLOSION_CLIPS = re.compile("^clip:.*(explo|bomb|boom|nuk|atom|deton|blast)", re.IGNORECASE)
 WAVE_LIVE = (255, 30, 20)  # color while someone speaks live; other sounds get rainbow waves
 
 ICON = ["......##...",
@@ -86,6 +89,10 @@ FACE_SMALL = [[".#####.",
                ".#####."]]
 
 
+def is_explosion(sound):
+    return bool(sound and EXPLOSION_CLIPS.match(sound))
+
+
 class SpeakerWatch:
     """Asks the loudspeaker in the background whether it is playing.
 
@@ -97,7 +104,8 @@ class SpeakerWatch:
         self.link, self.clock = link, clock
         self.sound = None          # what is playing now
         self.since = -1e9          # when that sound was first seen
-        self.shown = (-1e9, -1e9, None)  # start and end of the waves, the sound; replaced as a whole
+        # start and end of the animation, the sound and when it began; replaced as a whole
+        self.shown = (-1e9, -1e9, None, -1e9)
 
     def start(self):
         threading.Thread(target=self._run, daemon=True).start()
@@ -144,22 +152,24 @@ class SpeakerWatch:
 
     def update(self, sound, now):
         """Take note of what is playing at `now`."""
-        start, end, last = self.shown
+        start, end, last, began = self.shown
         if sound and sound != self.sound:
             self.since = now
         self.sound = sound
-        least = self.since + SPEAKER_MIN
+        # The explosion always runs once from start to end, however long the sound is.
+        shortest, longest = (EXPLOSION_SECONDS,) * 2 if is_explosion(sound or last) else (SPEAKER_MIN, SPEAKER_MAX)
+        least = self.since + shortest
         if sound:
-            new_end = min(self.since + SPEAKER_MAX, max(least, now + SPEAKER_HOLD))
+            new_end = min(self.since + longest, max(least, now + SPEAKER_HOLD))
             if now >= end + SPEAKER_FADE and new_end > now:
                 start = now  # they were gone, so blend in again
-            self.shown = (start, new_end, sound)
+            self.shown = (start, new_end, sound, self.since)
         else:
-            self.shown = (start, min(end, max(least, now)), last)
+            self.shown = (start, min(end, max(least, now)), last, began)
 
     def strength(self, t):
         """How much of the waves to show, 0-1."""
-        start, end, _ = self.shown
+        start, end, *_ = self.shown
         return max(0.0, min(1.0, (t - start) / SPEAKER_FADE, 1 - (t - end) / SPEAKER_FADE))
 
 
@@ -172,6 +182,8 @@ class SpeakerScreen:
         width = len(icon[0])
         centers = [cols // 4, cols // 4 + cols // 2] if ring else [cols // 2]
         middle = (rows - 1) / 2
+
+        self.explosion = ExplosionScreen(rows, cols, ring)
 
         def pixels(shape):
             return [((rows - len(shape)) // 2 + y, (center - width // 2 + x) % cols)
@@ -188,7 +200,9 @@ class SpeakerScreen:
         self.quiet = width / 2 + 1  # kept dark around the icon
         self.far = max(map(max, self.steps))
 
-    def render(self, t, sound):
+    def render(self, t, sound, began):
+        if is_explosion(sound):
+            return self.explosion.render(max(0.0, t - began))
         colors = []
         for step in range(self.far + 1):
             distance = step / 2

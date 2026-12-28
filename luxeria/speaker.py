@@ -14,6 +14,7 @@ import urllib.request
 
 from luxeria.explosion import EXPLOSION_SECONDS, ExplosionScreen
 from luxeria.gfx import scatter
+from luxeria.rickroll import RickrollScreen
 
 SPEAKER_ENABLED = True
 SPEAKER_POLL = 1.0       # seconds between checks whether something is playing
@@ -29,6 +30,8 @@ WAVE_LENGTH = 9.0        # pixels from one wave to the next
 VOICES = ("live", "message", "speech")  # shown as a face: live speech, voice messages, typed announcements
 # Clips with one of these in their name get the explosion.
 EXPLOSION_CLIPS = re.compile("^clip:.*(explo|bomb|boom|nuk|atom|deton|blast)", re.IGNORECASE)
+# And these play the rickroll (rickroll.py).
+RICKROLL_CLIPS = re.compile("^clip:.*(rick.?roll|never.?gonna)", re.IGNORECASE)
 WAVE_LIVE = (255, 30, 20)  # color while someone speaks live; other sounds get rainbow waves
 
 ICON = ["......##...",
@@ -184,6 +187,7 @@ class SpeakerScreen:
         middle = (rows - 1) / 2
 
         self.explosion = ExplosionScreen(rows, cols, ring)
+        self.rickroll = RickrollScreen(rows, cols)
 
         def pixels(shape):
             return [((rows - len(shape)) // 2 + y, (center - width // 2 + x) % cols)
@@ -203,6 +207,8 @@ class SpeakerScreen:
     def render(self, t, sound, began):
         if is_explosion(sound):
             return self.explosion.render(max(0.0, t - began))
+        if sound and RICKROLL_CLIPS.match(sound):
+            return self.rickroll.render(t, max(0.0, t - began))
         colors = []
         for step in range(self.far + 1):
             distance = step / 2

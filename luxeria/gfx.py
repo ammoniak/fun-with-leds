@@ -61,3 +61,20 @@ def scatter(x, y, n):
 def text_light(level):
     """(brightness, boost) for a column: dimmed near white text, boost up to 1 behind black text."""
     return min(1.0, level / 0.75), max(0.0, min(1.0, (level - 0.6) / 0.3))
+
+
+def motion_trail(columns, length, strength):
+    """Motion blur for a shape moving left: (column, row, opacity) of the pixels just behind its lit ones.
+
+    columns: booleans, column by column. The trail can reach up to `length` columns past the last one.
+    """
+    trail = []
+    for i in range(len(columns) + length):
+        for y in range(len(columns[0])):
+            if i < len(columns) and columns[i][y]:
+                continue
+            # distance to the nearest lit pixel to the left, which passed here most recently
+            distance = next((k for k in range(1, length + 1) if 0 <= i - k < len(columns) and columns[i - k][y]), None)
+            if distance is not None:
+                trail.append((i, y, strength * (1 - (distance - 1) / length) ** 2))
+    return trail

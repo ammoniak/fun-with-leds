@@ -17,7 +17,7 @@ import time
 
 from luxeria import qr
 from luxeria.font import render_text
-from luxeria.gfx import mix
+from luxeria.gfx import mix, motion_trail
 from luxeria.loader import load_backgrounds
 
 # ring=True: the pixels wrap around (round display), so noise and text wrap seamlessly.
@@ -37,10 +37,11 @@ TEXT_SHIFT = [0, -1]     # display pixels to move each copy from its even spacin
 # MAX_FPS (e.g. 12 at 24 fps: one step every 2 frames), otherwise the steps come unevenly.
 SCROLL_SPEED = -12.0
 TEXT_GAP = 12            # flat displays: font pixels between the end of one copy and the next
-# Motion blur: the last letter leaves a short fading trail; the letters themselves stay sharp.
+# Motion blur: letters leave a short fading trail but stay sharp themselves. Also used by the station sign.
 TEXT_BLUR_EVERY = 3      # on every n-th pass of each copy; 1 = always, 0 = never
 TEXT_BLUR_LENGTH = 6     # font pixels
-TEXT_BLUR_STRENGTH = 0.4  # right behind the letter, 0-1
+TEXT_BLUR_STRENGTH = 0.22  # right behind a letter, 0-1
+TEXT_BLUR_STRENGTH_BLACK = 0.45  # the same for black text, whose trail is harder to see
 BACKGROUND_LEVEL = 0.6   # middle ground so both white and black text stand out
 # Background level right behind a copy, per text color; colors not listed use BACKGROUND_LEVEL.
 TEXT_BACKGROUND = {(255, 255, 255): 0.3, (0, 0, 0): 0.9}
@@ -85,35 +86,25 @@ class Display:
         self.text_columns = render_text(TEXT, text_scale)
         self.black_columns = [[any(lit) for lit in zip(*self.text_columns[max(0, i - black_widen):i + 1])]
                               for i in range(len(self.text_columns))]
-        self.trails = {key: [self._make_trail(columns, length) for length in range(TEXT_BLUR_LENGTH * text_scale + 1)]
-                       for key, columns in (("black", self.black_columns), ("other", self.text_columns))}
+        self.blur_length, self.blur_strength = TEXT_BLUR_LENGTH * text_scale, TEXT_BLUR_STRENGTH
+        self.trails = {key: [motion_trail(columns, length, strength) for length in range(self.blur_length + 1)]
+                       for key, columns, strength in (("black", self.black_columns, TEXT_BLUR_STRENGTH_BLACK),
+                                                      ("other", self.text_columns, TEXT_BLUR_STRENGTH))}
         self.text_top = (rows - 7 * text_scale) // 2
         width = len(self.text_columns)
         self.strip = cols if ring else len(TEXT_COLORS) * (width + TEXT_GAP * text_scale)
         self.qr_screen = qr.QrScreen(QR_CODE, rows, cols, MAX_FPS) if show_qr and QR_CODE else None
         self.qr_phase, self.qr_visible = None, False
 
-    @staticmethod
-    def _make_trail(columns, length):
-        """Motion blur behind the last letter: (column, row, opacity) for a trail of this many pixels."""
-        end = max(i for i, column in enumerate(columns) if any(column))
-        trail = []
-        for i in range(end + 1, end + length + 1):
-            for y in range(len(columns[0])):
-                # distance to the nearest letter pixel to the left, which passed here most recently
-                distance = next((k for k in range(i - end, length + 1) if columns[i - k][y]), None)
-                if distance is not None:
-                    trail.append((i, y, TEXT_BLUR_STRENGTH * (1 - (distance - 1) / length) ** 2))
-        return trail
+    def trail_length(self, position, loop, offset=0):
+        """Motion blur in pixels for something that scrolls left around a loop, 0 on most passes.
 
-    def trail_length(self, start, copy):
-        """Length of the motion blur in pixels for a copy at this strip position, 0 on most passes."""
-        # A pass starts when the copy comes in from the right, so on flat displays nothing changes in view.
-        # On the ring the copy is always visible: there the trail grows and shrinks one pixel per step.
-        number, left = divmod(start - self.cols, self.strip)
-        if not TEXT_BLUR_EVERY or (number + copy) % TEXT_BLUR_EVERY:
+        A pass starts at position 0. The trail grows and shrinks there one pixel per step.
+        """
+        number, left = divmod(position, loop)
+        if not TEXT_BLUR_EVERY or (number + offset) % TEXT_BLUR_EVERY:
             return 0
-        return min(TEXT_BLUR_LENGTH * self.text_scale, left, self.strip - left)
+        return min(self.blur_length, left, loop - left)
 
     def show_qr_now(self, phase_start):
         """Whether to show the code in the QR phase that began then; decided once per phase."""
@@ -153,7 +144,8 @@ class Display:
         """Overlay each text copy; columns that scroll off the screen wrap via the strip."""
         for copy, (start, color) in enumerate(self.text_starts(t)):
             trails = self.trails["black" if color == (0, 0, 0) else "other"]
-            for i, y, opacity in trails[self.trail_length(start, copy)]:
+            # On flat displays a pass starts when the copy comes in from the right, so nothing changes in view.
+            for i, y, opacity in trails[self.trail_length(start - self.cols, self.strip, copy)]:
                 x = (start + i) % self.strip
                 if x < self.cols:
                     row = frame[self.text_top + y]

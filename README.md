@@ -25,6 +25,7 @@ dependencies. Settings (displays, text, speeds, interval) are at the top of the 
 | `luxeria/font.py` | pixel font |
 | `luxeria/gfx.py` | helpers for the backgrounds (Perlin noise, color mixing) |
 | `luxeria/qr.py` | QR code phase and its settings |
+| `luxeria/speaker.py` | sound waves while the loudspeaker plays, and their settings |
 | `luxeria/loader.py` | reads the backgrounds |
 
 ## Run
@@ -70,3 +71,11 @@ sudo install -m 755 ~/fun-with-leds/deploy/update.sh /usr/local/sbin/fun-with-le
 sudo systemctl daemon-reload
 sudo systemctl enable --now luxeria-display fun-with-leds-update.timer
 ```
+
+## Loudspeaker
+
+While the loudspeaker behind the QR code plays something, both displays show sound waves coming out of a
+loudspeaker, or out of a talking face if it is a voice (red waves: someone is speaking live). The QR code
+stays on while it is shown. The script asks the speaker once a second, with the guest token from the link in
+`qr_code.txt`. If the speaker cannot be reached, nothing changes on the displays. Turn it off with
+`SPEAKER_ENABLED = False` in `luxeria/speaker.py`.

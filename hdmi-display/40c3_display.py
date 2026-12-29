@@ -1,25 +1,17 @@
 #!/usr/bin/env python3
 """
 40C3 ("Model Citizens") HDMI Framebuffer Display for Raspberry Pi OS Lite (/dev/fb0).
-- Idle mode:     40C3 style with blinking "CONNECTED TO DECT / (LUXERIA ANALOG TELEPHONE)"
-                 and small footer "* TEL: 5891 - 40C3 *"
-- On-call mode:  Bright high-visibility ON-AIR animation "TALK LOUD AND CLEARLY! / MUMBLING ISNT AN OPTION!"
-                 automatically triggered when an incoming phone call / live talk is active on intercom.
-
-Token is NOT stored in git; provide via --api-token, DINGDONG_TOKEN env var, or ~/.dingdong_token.
+Shows blinking "TAKE OFF PHONE FOR ANIMATION" in 40C3 style with small "* TEL: 5891 - 40C3 *" footer.
 """
 
 import argparse
 import fcntl
-import json
 import math
 import mmap
 import os
 import signal
 import struct
-import threading
 import time
-import urllib.request
 
 # --- Official 40C3 "Model Citizens" Palette (R, G, B) ---
 BG_DARK     = (3, 14, 3)
@@ -33,16 +25,6 @@ LAVENDER    = (183, 143, 191)
 HOT_PINK    = (245, 85, 158)
 ORANGE      = (245, 135, 45)
 AMBER       = (255, 190, 55)
-
-# Bright high-visibility call-active palette (40C3 bright mode)
-BRIGHT_BG_A = (242, 252, 230)   # Radiant 40C3 off-white sage
-BRIGHT_BG_B = (255, 244, 188)   # Radiant warm amber-white flash
-BRIGHT_INK  = (8, 24, 10)       # Deep crisp forest-black ink
-BRIGHT_PINK = (218, 28, 112)    # Vivid high-contrast hot pink
-BRIGHT_TEAL = (0, 132, 122)     # Deep punchy teal on bright bg
-BRIGHT_ORG  = (230, 95, 15)     # Punchy orange
-BRIGHT_GRN  = (62, 168, 32)     # Vivid 40C3 green on bright bg
-WHITE       = (255, 255, 255)
 
 PALETTE = [GREEN, TEAL, PERIWINKLE, LAVENDER, HOT_PINK, ORANGE, AMBER]
 
@@ -166,66 +148,6 @@ def scale_col(c, f):
     )
 
 
-def load_token(cli_token, token_file):
-    if cli_token:
-        return cli_token.strip()
-    env_tok = os.environ.get("DINGDONG_TOKEN", "").strip()
-    if env_tok:
-        return env_tok
-    if token_file:
-        path = os.path.expanduser(token_file)
-        if os.path.isfile(path):
-            try:
-                with open(path, "r", encoding="utf-8") as f:
-                    return f.read().strip()
-            except OSError:
-                pass
-    return ""
-
-
-class CallStatusPoller:
-    """Polls local intercom API in a background daemon thread to detect incoming calls."""
-
-    def __init__(self, url, token, interval=0.25):
-        self.url = url
-        self.token = token
-        self.interval = interval
-        self.call_active = False
-        self.last_ok = 0.0
-        self._stop = threading.Event()
-        self._thread = None
-
-    def start(self):
-        if not self.url or not self.token:
-            return
-        self._thread = threading.Thread(target=self._run, daemon=True)
-        self._thread.start()
-
-    def stop(self):
-        self._stop.set()
-
-    def _run(self):
-        headers = {"Accept": "application/json", "X-Token": self.token}
-        while not self._stop.is_set():
-            try:
-                req = urllib.request.Request(self.url, headers=headers, method="GET")
-                with urllib.request.urlopen(req, timeout=1.5) as resp:
-                    data = json.loads(resp.read().decode("utf-8", "replace"))
-                phone_obj = data.get("phone")
-                phone_calling = isinstance(phone_obj, dict) and bool(phone_obj.get("calling"))
-                talking = bool(data.get("talking"))
-                sound = data.get("sound")
-                active = talking or phone_calling or (sound == "@live")
-                if active != self.call_active:
-                    print(f"[CallStatus] call_active={active} (talking={talking}, sound={sound})", flush=True)
-                self.call_active = active
-                self.last_ok = time.monotonic()
-            except Exception:
-                if time.monotonic() - self.last_ok > 5.0:
-                    self.call_active = False
-            self._stop.wait(self.interval)
-
-
 class FastCanvas:
     """Fast packed-pixel software canvas using C-speed bytearray slicing."""
 
@@ -329,8 +251,6 @@ class Congress40C3Renderer:
         self.canvas = FastCanvas(w, h, bpp, r_off, g_off, b_off)
         self.margin = max(6, min(w, h) // 28)
         self.bg_idle = self._build_idle_bg()
-        self.bg_call_a = self._build_bright_call_bg(BRIGHT_BG_A)
-        self.bg_call_b = self._build_bright_call_bg(BRIGHT_BG_B)
 
     def _build_idle_bg(self):
         c = self.canvas
@@ -380,32 +300,6 @@ class Congress40C3Renderer:
             left_cx = int(w * 0.19)
             s_motto = max(2, h // 96)
             c.draw_text("MODEL CITIZENS", left_cx, int(h * 0.66), s_motto, NEUTRAL)
-
-        return bytearray(c.buf)
-
-    def _build_bright_call_bg(self, base_col):
-        c = self.canvas
-        w, h = self.w, self.h
-        c.clear(base_col)
-
-        grid_col = blend(base_col, GREEN, 0.18)
-        step = max(20, min(w, h) // 10)
-        for x in range(0, w, step):
-            c.fill_rect(x, 0, 1, h, grid_col)
-        for y in range(0, h, step):
-            c.fill_rect(0, y, w, 1, grid_col)
-
-        m = self.margin + 4
-        clen = max(16, min(w, h) // 11)
-        ct = max(3, min(w, h) // 65)
-        c.fill_rect(m, m, clen, ct, BRIGHT_INK)
-        c.fill_rect(m, m, ct, clen, BRIGHT_INK)
-        c.fill_rect(w - m - clen, m, clen, ct, BRIGHT_INK)
-        c.fill_rect(w - m - ct, m, ct, clen, BRIGHT_INK)
-        c.fill_rect(m, h - m - ct, clen, ct, BRIGHT_INK)
-        c.fill_rect(m, h - m - clen, ct, clen, BRIGHT_INK)
-        c.fill_rect(w - m - clen, h - m - ct, clen, ct, BRIGHT_INK)
-        c.fill_rect(w - m - ct, h - m - clen, ct, clen, BRIGHT_INK)
 
         return bytearray(c.buf)
 
@@ -530,20 +424,20 @@ class Congress40C3Renderer:
             sc = max(1.0, w / 195.0)
             self._draw_phone_icon(x + w // 2, y + int(h * 0.15), sc, t, blink_on)
 
-            ls_top = max(2, w // 70)
-            ls_hero = max(3, w // 58)
-            ls_sub = max(2, w // 86)
+            ls_top = max(2, w // 68)
+            ls_hero = max(3, w // 56)
+            ls_for = max(2, w // 82)
+            ls_anim = max(2, w // 68)
 
-            c.draw_text("CONNECTED", x + w // 2, y + int(h * 0.32), ls_top, label_col, bold=True)
-            c.draw_text("TO DECT", x + w // 2, y + int(h * 0.43), ls_hero, num_col, bold=True)
+            c.draw_text("TAKE OFF", x + w // 2, y + int(h * 0.31), ls_top, label_col, bold=True)
+            c.draw_text("PHONE", x + w // 2, y + int(h * 0.42), ls_hero, num_col, bold=True)
 
             div_w = int(w * 0.68)
             div_col = HOT_PINK if blink_on else scale_col(TEAL, 0.35)
             c.fill_rect(x + (w - div_w) // 2, y + int(h * 0.56), div_w, max(2, h // 140), div_col)
 
-            c.draw_text("(LUXERIA", x + w // 2, y + int(h * 0.62), ls_sub, sub_col)
-            c.draw_text("ANALOG", x + w // 2, y + int(h * 0.72), ls_sub, urg_col)
-            c.draw_text("TELEPHONE)", x + w // 2, y + int(h * 0.82), ls_sub, sub_col)
+            c.draw_text("FOR", x + w // 2, y + int(h * 0.62), ls_for, sub_col, bold=True)
+            c.draw_text("ANIMATION", x + w // 2, y + int(h * 0.73), ls_anim, urg_col, bold=True)
         else:
             sc = max(1.0, h / 160.0)
             icon_x = x + int(w * 0.13)
@@ -552,9 +446,9 @@ class Congress40C3Renderer:
             text_cx = x + int(w * 0.60)
             text_w = int(w * 0.74)
             ls_hero = max(3, min(text_w // 115, h // 42))
-            ls_sub = max(2, min(text_w // 160, h // 64))
-            c.draw_text("CONNECTED TO DECT", text_cx, y + int(h * 0.24), ls_hero, num_col, bold=True)
-            c.draw_text("(LUXERIA ANALOG TELEPHONE)", text_cx, y + int(h * 0.58), ls_sub, sub_col)
+            ls_sub = max(3, min(text_w // 115, h // 46))
+            c.draw_text("TAKE OFF PHONE", text_cx, y + int(h * 0.22), ls_hero, num_col, bold=True)
+            c.draw_text("FOR ANIMATION", text_cx, y + int(h * 0.56), ls_sub, urg_col, bold=True)
 
     def _draw_bottom_bars(self, x, y, w, h, t):
         c = self.canvas
@@ -580,144 +474,7 @@ class Congress40C3Renderer:
         fs = max(1, w // 125)
         c.draw_text(f"{dot} TEL: 5891 - 40C3 {dot}", x + w // 2, y + h - 9 * fs, fs, AMBER)
 
-    def _draw_mic_icon(self, cx, cy, scale, t, bg_col):
-        c = self.canvas
-        mw = int(20 * scale)
-        mh = int(32 * scale)
-        c.fill_rect(cx - mw // 2, cy - mh // 2 - int(4 * scale), mw, mh, BRIGHT_INK)
-        for gy in range(3):
-            yy = cy - mh // 2 + int((3 + gy * 7) * scale)
-            c.fill_rect(cx - mw // 2 + int(4 * scale), yy, mw - int(8 * scale), max(2, int(2.5 * scale)), AMBER)
-        uw = int(32 * scale)
-        uy = cy + int(2 * scale)
-        uh = int(16 * scale)
-        th = max(3, int(3.5 * scale))
-        c.fill_rect(cx - uw // 2, uy, th, uh, BRIGHT_INK)
-        c.fill_rect(cx + uw // 2 - th, uy, th, uh, BRIGHT_INK)
-        c.fill_rect(cx - uw // 2, uy + uh - th, uw, th, BRIGHT_INK)
-        c.fill_rect(cx - th // 2, uy + uh, th, int(10 * scale), BRIGHT_INK)
-        c.fill_rect(cx - int(14 * scale), uy + uh + int(9 * scale), int(28 * scale), th, BRIGHT_INK)
-
-        wp = (t * 3.2) % 1.0
-        for i in range(4):
-            p = (wp + i * 0.25) % 1.0
-            rad = (24.0 + p * 44.0) * scale
-            fade = 1.0 - p
-            base_c = BRIGHT_PINK if i % 2 == 0 else BRIGHT_ORG
-            acol = blend(bg_col, base_c, fade)
-            arc_th = max(3, int(3.5 * scale))
-            c.draw_arc_dots(cx, cy - int(4 * scale), rad, -0.65, 0.65, acol, thick=arc_th, steps=11)
-            c.draw_arc_dots(cx, cy - int(4 * scale), rad, math.pi - 0.65, math.pi + 0.65, acol, thick=arc_th, steps=11)
-
-    def _draw_bright_call_screen(self, t):
-        c = self.canvas
-        w, h = self.w, self.h
-
-        phase_a = ((t * 2.2) % 1.0) < 0.5
-        bg_col = BRIGHT_BG_A if phase_a else BRIGHT_BG_B
-        c.buf[:] = self.bg_call_a if phase_a else self.bg_call_b
-
-        bw = max(8, min(w, h) // 36)
-        stripe_cols = [BRIGHT_PINK, ORANGE, AMBER, BRIGHT_GRN, TEAL]
-        seg = max(24, min(w, h) // 12)
-        shift = int(t * 220)
-        for x in range(0, w, seg):
-            idx_t = ((x + shift) // seg) % len(stripe_cols)
-            idx_b = ((x - shift) // seg) % len(stripe_cols)
-            c.fill_rect(x, 0, seg, bw, stripe_cols[idx_t])
-            c.fill_rect(x, h - bw, seg, bw, stripe_cols[idx_b])
-        for y in range(bw, h - bw, seg):
-            idx_l = ((y - shift) // seg) % len(stripe_cols)
-            idx_r = ((y + shift) // seg) % len(stripe_cols)
-            c.fill_rect(0, y, bw, seg, stripe_cols[idx_l])
-            c.fill_rect(w - bw, y, bw, seg, stripe_cols[idx_r])
-
-        pad = bw + 14
-        inner_w = w - pad * 2
-        flash = ((t * 3.0) % 1.0) < 0.65
-
-        if self.portrait:
-            ban_h = int(h * 0.085)
-            ban_y = int(h * 0.045)
-            ban_col = BRIGHT_PINK if flash else BRIGHT_ORG
-            c.fill_rect(pad, ban_y, inner_w, ban_h, ban_col)
-            c.stroke_rect(pad, ban_y, inner_w, ban_h, BRIGHT_INK, thick=4)
-            s_onair = max(3, inner_w // 78)
-            c.draw_text("(( ON AIR ))", w // 2, ban_y + (ban_h - 7 * s_onair) // 2, s_onair, WHITE, bold=True)
-
-            sc = max(1.0, inner_w / 220.0)
-            self._draw_mic_icon(w // 2, int(h * 0.215), sc, t, bg_col)
-
-            s_huge = max(5, inner_w // 38)
-            s_med = max(4, inner_w // 52)
-            c.draw_text("TALK", w // 2, int(h * 0.305), s_huge, BRIGHT_INK, bold=True)
-            c.draw_text("LOUD", w // 2, int(h * 0.382), s_huge, BRIGHT_PINK if flash else BRIGHT_INK, bold=True)
-            c.draw_text("AND", w // 2, int(h * 0.460), s_med, BRIGHT_TEAL, bold=True)
-            c.draw_text("CLEARLY!", w // 2, int(h * 0.520), s_med, BRIGHT_INK, bold=True)
-
-            wv_y = int(h * 0.615)
-            wv_h = int(h * 0.055)
-            bars = 18
-            gap = 4
-            bar_w = max(4, (inner_w - gap * (bars - 1)) // bars)
-            for i in range(bars):
-                amp = 0.2 + 0.8 * abs(math.sin(t * 7.5 + i * 0.65) * math.cos(t * 3.8 - i * 0.35))
-                bh = max(6, int(wv_h * amp))
-                bx = pad + i * (bar_w + gap)
-                by = wv_y + (wv_h - bh) // 2
-                c.fill_rect(bx, by, bar_w, bh, stripe_cols[i % len(stripe_cols)])
-
-            box_y = int(h * 0.695)
-            box_h = int(h * 0.215)
-            box_bg = AMBER if flash else WHITE
-            c.fill_rect(pad, box_y, inner_w, box_h, box_bg)
-            c.stroke_rect(pad, box_y, inner_w, box_h, BRIGHT_INK, thick=5)
-            c.stroke_rect(pad + 7, box_y + 7, inner_w - 14, box_h - 14, BRIGHT_PINK, thick=3)
-
-            s_sub = max(4, inner_w // 54)
-            c.draw_text("MUMBLING", w // 2, box_y + int(box_h * 0.14), s_sub, BRIGHT_INK, bold=True)
-            c.draw_text("ISNT AN", w // 2, box_y + int(box_h * 0.43), s_sub, BRIGHT_PINK, bold=True)
-            c.draw_text("OPTION!", w // 2, box_y + int(box_h * 0.72), s_sub, BRIGHT_INK, bold=True)
-
-            s_ft = max(2, inner_w // 125)
-            c.draw_text("* 40C3 LIVE CALL 5891 *", w // 2, int(h * 0.938), s_ft, BRIGHT_TEAL, bold=True)
-        else:
-            left_w = int(inner_w * 0.24)
-            sc = max(1.0, h / 220.0)
-            self._draw_mic_icon(pad + left_w // 2, h // 2, sc, t, bg_col)
-
-            tx = pad + left_w + 16
-            tw = inner_w - left_w - 16
-            tcx = tx + tw // 2
-
-            ban_h = int(h * 0.17)
-            c.fill_rect(tx, pad, tw, ban_h, BRIGHT_PINK if flash else BRIGHT_ORG)
-            s_onair = max(2, min(tw // 90, ban_h // 11))
-            c.draw_text("(( ON AIR - CALL ACTIVE ))", tcx, pad + (ban_h - 7 * s_onair) // 2, s_onair, WHITE, bold=True)
-
-            s_big = max(3, min(tw // 125, h // 48))
-            c.draw_text("TALK LOUD AND CLEARLY!", tcx, int(h * 0.34), s_big, BRIGHT_INK, bold=True)
-
-            box_y = int(h * 0.56)
-            box_h = int(h * 0.30)
-            c.fill_rect(tx, box_y, tw, box_h, AMBER if flash else WHITE)
-            c.stroke_rect(tx, box_y, tw, box_h, BRIGHT_INK, thick=4)
-            s_sub = max(3, min(tw // 140, box_h // 14))
-            c.draw_text(
-                "MUMBLING ISNT AN OPTION!",
-                tcx,
-                box_y + (box_h - 7 * s_sub) // 2,
-                s_sub,
-                BRIGHT_PINK if flash else BRIGHT_INK,
-                bold=True,
-            )
-
-        return c.buf
-
-    def render(self, t, call_active=False):
-        if call_active:
-            return self._draw_bright_call_screen(t)
-
+    def render(self, t):
         c = self.canvas
         w, h = self.w, self.h
         c.buf[:] = self.bg_idle
@@ -845,42 +602,32 @@ def main():
     ap.add_argument("--fb", default="/dev/fb0", help="Framebuffer device (default: /dev/fb0)")
     ap.add_argument("--rotate", type=int, default=0, choices=[0, 90, 180, 270], help="Rotate image clockwise")
     ap.add_argument("--fps", type=float, default=15.0, help="Target FPS (default: 15)")
-    ap.add_argument("--fast", action="store_true", help="Faster blinking rhythm in idle mode")
-    ap.add_argument("--api-url", default="http://127.0.0.1:8080/", help="Intercom status API URL")
-    ap.add_argument("--api-token", default="", help="Intercom API X-Token (or use DINGDONG_TOKEN / --api-token-file)")
-    ap.add_argument("--api-token-file", default="~/.dingdong_token", help="File containing X-Token (default: ~/.dingdong_token)")
-    ap.add_argument("--force-call", action="store_true", help="Force bright call-active animation (for testing)")
+    ap.add_argument("--fast", action="store_true", help="Faster blinking rhythm")
+    # Kept as optional no-op flags for compatibility with existing run_and_watch.sh invocations
+    ap.add_argument("--api-url", default="", help=argparse.SUPPRESS)
+    ap.add_argument("--api-token", default="", help=argparse.SUPPRESS)
+    ap.add_argument("--api-token-file", default="", help=argparse.SUPPRESS)
     ap.add_argument("--test-ppm", default="", help="Render a preview PPM file instead of writing to /dev/fb0")
     ap.add_argument("--test-size", default="400x1280", help="Preview size WxH for --test-ppm")
     ap.add_argument("--test-time", type=float, default=0.2, help="Timestamp in seconds for --test-ppm")
-    ap.add_argument("--test-call", action="store_true", help="Render bright ON-AIR call screen in --test-ppm")
     args = ap.parse_args()
 
     if args.test_ppm:
         tw, th = (int(v) for v in args.test_size.lower().split("x"))
         rend = Congress40C3Renderer(tw, th, bpp=32, r_off=16, g_off=8, b_off=0, fast_blink=args.fast)
-        buf = rend.render(args.test_time, call_active=args.test_call)
+        buf = rend.render(args.test_time)
         write_ppm(args.test_ppm, buf, tw, th)
-        print(f"Wrote preview {tw}x{th} (call={args.test_call}) to {args.test_ppm}")
+        print(f"Wrote preview {tw}x{th} to {args.test_ppm}")
         return
 
-    token = load_token(args.api_token, args.api_token_file)
     fd, xres, yres, bpp, stride, r_off, g_off, b_off = query_fb_info(args.fb)
     Bpp = bpp // 8
     fb_size = stride * yres
-    print(
-        f"40C3 Display active on {args.fb}: {xres}x{yres} @ {bpp}bpp "
-        f"(stride={stride}, rot={args.rotate}°, call_api={'enabled' if token else 'disabled'})",
-        flush=True,
-    )
+    print(f"40C3 Display active on {args.fb}: {xres}x{yres} @ {bpp}bpp (stride={stride}, rot={args.rotate}°)", flush=True)
 
     qt = (args.rotate // 90) % 4
     rw, rh = (yres, xres) if (qt % 2 == 1) else (xres, yres)
     rend = Congress40C3Renderer(rw, rh, bpp=bpp, r_off=r_off, g_off=g_off, b_off=b_off, fast_blink=args.fast)
-
-    poller = CallStatusPoller(args.api_url, token, interval=0.25)
-    if not args.force_call:
-        poller.start()
 
     running = True
 
@@ -900,8 +647,7 @@ def main():
         while running:
             t_frame = time.monotonic()
             t = t_frame - t0
-            is_call = args.force_call or poller.call_active
-            buf = rend.render(t, call_active=is_call)
+            buf = rend.render(t)
             if qt != 0:
                 buf, _, _ = rotate_buffer(buf, rw, rh, Bpp, qt)
 
@@ -919,7 +665,6 @@ def main():
             if sleep_for > 0:
                 time.sleep(sleep_for)
     finally:
-        poller.stop()
         fb_mem.seek(0)
         fb_mem.write(bytes(fb_size))
         fb_mem.close()

@@ -7,7 +7,7 @@ The schedule follows the wall clock, so it stays in step across restarts.
 
 The backgrounds are the files in backgrounds/, shown in the order of their file names
 (see backgrounds/README.md). The rest is in the luxeria package: font.py (pixel font),
-gfx.py (helpers for the animations), qr.py (QR code phase and its settings), speaker.py
+gfx.py (helpers for the animations), speaker.py
 (sound waves while the loudspeaker plays) and loader.py (reads the backgrounds).
 """
 import math
@@ -15,7 +15,7 @@ import os
 import socket
 import time
 
-from luxeria import qr, speaker
+from luxeria import speaker
 from luxeria.font import render_text
 from luxeria.gfx import mix, motion_trail
 from luxeria.loader import load_backgrounds
@@ -25,8 +25,8 @@ from luxeria.loader import load_backgrounds
 # black_widen: pixels added to the right of every black stroke. While the text scrolls, the eye blends
 # successive frames, which makes light strokes wider and dark ones narrower by the pixels moved per frame.
 DISPLAYS = [
-    dict(name="round", host="151.218.14.87", port=54321, rows=9, cols=110, ring=True, text_scale=1, show_qr=False),
-    dict(name="square", host="151.218.14.75", port=54321, rows=24, cols=48, ring=False, text_scale=2, black_widen=1, show_qr=True),
+    dict(name="round", host="151.218.14.87", port=54321, rows=9, cols=110, ring=True, text_scale=1),
+    dict(name="square", host="151.218.14.75", port=54321, rows=24, cols=48, ring=False, text_scale=2, black_widen=1),
 ]
 MAX_FPS = 24
 
@@ -53,10 +53,7 @@ BACKGROUND_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "backg
 
 EPOCH = 1767225600  # 2026-01-01 UTC; keeps the clock-based time values small
 
-# Without a valid qr_code.txt there is no QR phase (see luxeria/qr.py).
-QR_CODE, QR_LINK = qr.load_qr()
-LINK_CHECK = qr.LinkCheck(QR_LINK)
-SPEAKER = speaker.SpeakerWatch(QR_LINK, lambda: time.time() - EPOCH)
+SPEAKER = speaker.SpeakerWatch(speaker.SPEAKER_LINK, lambda: time.time() - EPOCH)
 BACKGROUNDS = load_backgrounds(BACKGROUND_DIR)
 
 
@@ -66,7 +63,7 @@ class Display:
     RING_RADIUS = 1.6   # noise-space radius of the round display
     FLAT_SCALE = 0.09   # noise-space units per pixel on a flat display (similar detail as the ring)
 
-    def __init__(self, name, host, port, rows, cols, ring, text_scale, black_widen=0, show_qr=False):
+    def __init__(self, name, host, port, rows, cols, ring, text_scale, black_widen=0):
         self.name, self.addr = name, (host, port)
         self.rows, self.cols, self.ring = rows, cols, ring
         # Noise coordinates per pixel: (nx, ny) plus a per-row offset along z.
@@ -94,8 +91,6 @@ class Display:
         self.text_top = (rows - 7 * text_scale) // 2
         width = len(self.text_columns)
         self.strip = cols if ring else len(TEXT_COLORS) * (width + TEXT_GAP * text_scale)
-        self.qr_screen = qr.QrScreen(QR_CODE, rows, cols, MAX_FPS) if show_qr and QR_CODE else None
-        self.qr_phase, self.qr_visible = None, False
         self.speaker_screen = speaker.SpeakerScreen(rows, cols, ring)
 
     def trail_length(self, position, loop, offset=0):
@@ -107,13 +102,6 @@ class Display:
         if not TEXT_BLUR_EVERY or (number + offset) % TEXT_BLUR_EVERY:
             return 0
         return min(self.blur_length, left, loop - left)
-
-    def show_qr_now(self, phase_start):
-        """Whether to show the code in the QR phase that began then; decided once per phase."""
-        phase = round(phase_start)
-        if phase != self.qr_phase:
-            self.qr_phase, self.qr_visible = phase, LINK_CHECK.reachable
-        return self.qr_visible
 
     def text_starts(self, t):
         """Strip position of each text copy's first column, paired with its color."""
@@ -161,33 +149,9 @@ class Display:
                         frame[self.text_top + y][x] = color
 
 
-def plan():
-    """Return (start time of each background, start times of the QR phases, length of the whole cycle).
-
-    A background that follows a QR phase starts together with it, on the displays that don't show the code.
-    """
-    starts, qr_starts, pos = [], [], 0.0
-    for i in range(len(BACKGROUNDS) + 1):  # one extra round for the way back to the first background
-        starts.append(pos)
-        if i in qr.QR_AFTER and QR_CODE and qr.QR_SECONDS > 0:
-            qr_starts.append(pos)
-            pos += qr.QR_SECONDS
-        if i < len(BACKGROUNDS):
-            pos += BACKGROUND_INTERVAL
-    starts[0] = starts.pop()
-    return starts, qr_starts, pos
-
-
 def seconds_into(background, t):
     """Seconds since this background started; keeps counting while it fades into the next one."""
-    starts, _, cycle = plan()
-    return (t - starts[BACKGROUNDS.index(background)]) % cycle
-
-
-def qr_seconds_into(t):
-    """Seconds since the current QR phase started, or None outside of one."""
-    _, qr_starts, cycle = plan()
-    return next((t % cycle - start for start in qr_starts if 0 <= t % cycle - start < qr.QR_SECONDS), None)
+    return (t - BACKGROUNDS.index(background) * BACKGROUND_INTERVAL) % (len(BACKGROUNDS) * BACKGROUND_INTERVAL)
 
 
 def blend(old, new, k):
@@ -215,8 +179,8 @@ def scene(d, t):
     return blend(with_text(previous), with_text(current), into / BACKGROUND_CROSSFADE)
 
 
-def scene_or_waves(d, t):
-    """The scene, or sound waves instead while the loudspeaker is playing."""
+def render(d, t):
+    """The scene, or the animation for a sound while the loudspeaker is playing."""
     strength = SPEAKER.strength(t)
     if strength <= 0:
         return scene(d, t)
@@ -228,15 +192,6 @@ def scene_or_waves(d, t):
     else:
         waves = d.speaker_screen.render(t, sound, began)
     return blend(scene(d, t), waves, strength) if strength < 1 else waves
-
-
-def render(d, t):
-    into = qr_seconds_into(t)
-    if into is None or not d.qr_screen or not d.show_qr_now(t - into):
-        return scene_or_waves(d, t)
-    fade = min(1.0, into / qr.QR_FADE, (qr.QR_SECONDS - into) / qr.QR_FADE) if qr.QR_FADE > 0 else 1.0
-    code = d.qr_screen.render(into)
-    return blend(scene_or_waves(d, t), code, fade) if fade < 1.0 else code
 
 
 def send_frame(sock, d, frame):
@@ -254,9 +209,7 @@ def main():
     # Frames sit on a fixed 1/MAX_FPS grid of wall-clock time, so animations step evenly
     # and all displays (and restarts) share the same schedule.
     frame_no = math.ceil((time.time() - EPOCH) * MAX_FPS)
-    if any(d.qr_screen for d in displays):
-        LINK_CHECK.start()
-    if QR_LINK and speaker.SPEAKER_ENABLED:
+    if speaker.SPEAKER_ENABLED:
         SPEAKER.start()
     last_error = {}  # display name -> time of the last logged send error
     try:

@@ -1,4 +1,4 @@
-"""Sound waves on the displays while the loudspeaker behind the QR code is playing something.
+"""Sound waves on the displays while the loudspeaker is playing something.
 
 They come out of a loudspeaker, or out of a talking face if it is a voice. Explosions, the timetable
 ("Fahrplan") and the rickroll get their own animations.
@@ -18,6 +18,7 @@ from luxeria.gfx import scatter
 from luxeria.timetable import TimetableScreen
 
 SPEAKER_ENABLED = True
+SPEAKER_LINK = "https://is.gd/hBf6Xd"  # leads to the speaker's web app, with a guest token at the end
 SPEAKER_POLL = 1.0       # seconds between checks whether something is playing
 SPEAKER_TIMEOUT = 3.0    # seconds to wait for an answer
 SPEAKER_RETRY = 15.0     # seconds to wait after a failed check, before looking up the token again
@@ -134,7 +135,7 @@ def show_times(sound):
 class SpeakerWatch:
     """Asks the loudspeaker in the background whether it is playing.
 
-    The link in the QR code leads to https://<speaker>/app/#t=<guest token>; the same token lets us read
+    The link leads to https://<speaker>/app/#t=<guest token>; the same token lets us read
     the speaker's status. It is looked up again whenever a check fails, so it may change.
     """
 

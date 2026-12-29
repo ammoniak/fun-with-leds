@@ -24,7 +24,6 @@ dependencies. Settings (displays, text, speeds, interval) are at the top of the 
 | `backgrounds/` | one file per background, shown in the order of their file names; see `backgrounds/README.md` for adding one |
 | `luxeria/font.py` | pixel font |
 | `luxeria/gfx.py` | helpers for the backgrounds (Perlin noise, color mixing) |
-| `luxeria/qr.py` | QR code phase and its settings |
 | `luxeria/speaker.py` | sound waves while the loudspeaker plays, and their settings |
 | `luxeria/loader.py` | reads the backgrounds |
 
@@ -33,21 +32,6 @@ dependencies. Settings (displays, text, speeds, interval) are at the top of the 
 ```sh
 python3 luxeria_display.py
 ```
-
-## QR code
-
-Every two or three backgrounds (`QR_AFTER`), the square display shows a QR code with a headline for
-15 seconds, while the round one already starts the next background.
-Only a 21×21 code fits, so use a short link. This writes `qr_code.txt` (needs `qrencode`):
-
-```sh
-./make_qr.sh https://is.gd/abc123
-```
-
-Commit `qr_code.txt` to deploy it; if that file is missing or damaged, the QR phase is off. The script checks
-every minute that the link (including the page it redirects to) is reachable. If it isn't when the QR phase
-starts, the square display keeps animating instead. Headline, duration, brightness and
-inverted colors are the `QR_*` settings in `luxeria/qr.py`.
 
 ## Deploy (leds.canihaz.cloud)
 
@@ -74,12 +58,11 @@ sudo systemctl enable --now luxeria-display fun-with-leds-update.timer
 
 ## Loudspeaker
 
-While the loudspeaker behind the QR code plays something, both displays show sound waves coming out of a
+While the loudspeaker plays something, both displays show sound waves coming out of a
 loudspeaker, or out of a talking face if it is a voice (red waves: someone is speaking live). Clips with a name
 like "explosion", "bomb" or "boom" (`EXPLOSION_CLIPS`) set off a mushroom cloud instead, "fahrplan" shows a
-departure board and a train, and "rickroll" its background. The QR code
-stays on while it is shown. The script asks the speaker once a second, with the guest token from the link in
-`qr_code.txt`. If the speaker cannot be reached, nothing changes on the displays. Turn it off with
+departure board and a train, and "rickroll" its background.
+The script asks the speaker once a second, with the guest token that `SPEAKER_LINK` leads to. If the speaker cannot be reached, nothing changes on the displays. Turn it off with
 `SPEAKER_ENABLED = False` in `luxeria/speaker.py`.
 
 ## Push button

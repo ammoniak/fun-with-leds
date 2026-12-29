@@ -16,6 +16,7 @@ import urllib.request
 from luxeria.explosion import EXPLOSION_SECONDS, ExplosionScreen
 from luxeria.gfx import scatter
 from luxeria.timetable import TimetableScreen
+from luxeria.unicorns import UnicornScreen
 
 SPEAKER_ENABLED = True
 SPEAKER_LINK = "https://is.gd/hBf6Xd"  # leads to the speaker's web app, with a guest token at the end
@@ -33,6 +34,7 @@ VOICES = ("live", "message", "speech")  # shown as a face: live speech, voice me
 # Clips with one of these in their name get the explosion.
 EXPLOSION_CLIPS = re.compile("^clip:.*(explo|bomb|boom|nuk|atom|deton|blast)", re.IGNORECASE)
 TIMETABLE_SOUNDS = re.compile("fahrplan|^vortrag$", re.IGNORECASE)  # vortrag: announcements of talks
+UNICORN_CLIPS = re.compile("^clip:.*(fluffy|unicorn|einhorn)", re.IGNORECASE)
 # Clips that show one of the backgrounds: name of the background -> clips
 BACKGROUND_CLIPS = {
     "rickroll": re.compile("^clip:.*rick.?roll", re.IGNORECASE),
@@ -118,6 +120,10 @@ def is_timetable(sound):
     return bool(sound and TIMETABLE_SOUNDS.search(sound))
 
 
+def is_unicorns(sound):
+    return bool(sound and UNICORN_CLIPS.match(sound))
+
+
 def background_for(sound):
     """Name of the background to show with this sound, None for most."""
     return next((name for name, clips in BACKGROUND_CLIPS.items() if sound and clips.match(sound)), None)
@@ -127,7 +133,7 @@ def show_times(sound):
     """Shortest and longest time to show the animation for this sound."""
     if is_explosion(sound):  # always runs once from start to end, however long the sound is
         return EXPLOSION_SECONDS, EXPLOSION_SECONDS
-    if is_timetable(sound) or background_for(sound):
+    if is_timetable(sound) or is_unicorns(sound) or background_for(sound):
         return SPEAKER_MIN, LONG_SOUND_MAX
     return SPEAKER_MIN, SPEAKER_MAX
 
@@ -223,6 +229,7 @@ class SpeakerScreen:
 
         self.explosion = ExplosionScreen(rows, cols, ring)
         self.timetable = TimetableScreen(rows, cols, ring)
+        self.unicorns = UnicornScreen(rows, cols, ring)
 
         def pixels(shape):
             return [((rows - len(shape)) // 2 + y, (center - width // 2 + x) % cols)
@@ -244,6 +251,8 @@ class SpeakerScreen:
             return self.explosion.render(max(0.0, t - began))
         if is_timetable(sound):
             return self.timetable.render(t, max(0.0, t - began))
+        if is_unicorns(sound):
+            return self.unicorns.render(max(0.0, t - began))
         colors = []
         for step in range(self.far + 1):
             distance = step / 2

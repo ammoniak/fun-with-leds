@@ -26,6 +26,7 @@ dependencies. Settings (displays, text, speeds, interval) are at the top of the 
 | `luxeria/gfx.py` | helpers for the backgrounds (Perlin noise, color mixing) |
 | `luxeria/speaker.py` | sound waves while the loudspeaker plays, and their settings |
 | `luxeria/loader.py` | reads the backgrounds |
+| `hdmi-display/` | 40C3 HDMI framebuffer display on the `c3dingdong` Raspberry Pi (auto-updates from `main`) |
 
 ## Run
 
@@ -71,3 +72,10 @@ The script asks the speaker once a second, with the guest token that `SPEAKER_LI
 long one (2 s) calls `/button?press=short` or `long` on the loudspeaker, which decides what to play. To
 install it, copy `button_secrets.example.py` to `button_secrets.py`, fill in the token, and run
 `button/deploy.sh COM3` (needs `pip install mpremote "mpy-cross==1.29.*"`). The token file is not in git.
+
+## HDMI display
+
+`hdmi-display/` drives the vertical `400×1280` HDMI bar display on the `c3dingdong` Raspberry Pi directly
+over `/dev/fb0` (plain Python 3, no dependencies). Push changes in `hdmi-display/` to `main` and the Pi
+auto-updates every 15 seconds via `hdmi-display/run_and_watch.sh`. See `hdmi-display/README.md` for setup
+and local preview commands. The intercom guest token lives locally in `~/.dingdong_token` (not in git).

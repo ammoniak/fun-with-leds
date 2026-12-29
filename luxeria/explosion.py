@@ -1,9 +1,14 @@
-"""A nuclear explosion: flash, shock wave, flying debris, mushroom cloud, falling ash."""
+"""A nuclear explosion: flash, shock wave, flying debris, mushroom cloud, falling ash —
+followed by a 500 Internal Server Error crash screen triggered by the blast.
+"""
 import math
 
 from luxeria.gfx import PERLIN, mix, scatter
 
-EXPLOSION_SECONDS = 6.0   # length of the whole animation; the sound takes about 5
+BLAST_SECONDS = 5.4       # length of the mushroom cloud explosion
+ERROR_FADE = 0.4          # smooth transition from blast into the error screen
+ERROR_SECONDS = 5.2       # how long the 500 Internal Server Error stays up
+EXPLOSION_SECONDS = BLAST_SECONDS + ERROR_FADE + ERROR_SECONDS  # total animation length (11.0 s)
 DEBRIS = 26               # pieces thrown out per explosion
 GRAVITY = 20.0            # how fast they come down again
 FLASH_LEVEL = 190         # 0-255; all pixels light up at once, so not full power
@@ -12,6 +17,53 @@ FLASH_LEVEL = 190         # 0-255; all pixels light up at once, so not full powe
 FIRE = [(0, 0, 0), (110, 12, 0), (225, 60, 0), (255, 150, 15), (255, 225, 110), (255, 250, 220)]
 SMOKE = (74, 52, 46)
 
+# 500 Internal Server Error colors
+ERR_BG = (28, 0, 0)
+ERR_BORDER = (200, 16, 16)
+ERR_DIVIDER = (150, 18, 18)
+ERR_WHITE = (255, 255, 255)
+ERR_TEXT = (255, 205, 195)
+ERR_SHADOW = (85, 0, 0)
+
+# Bold 7x7 digits for the giant "500" header
+BIG_DIGITS = {
+    "5": [
+        "#######",
+        "##.....",
+        "######.",
+        ".....##",
+        ".....##",
+        "##...##",
+        ".#####.",
+    ],
+    "0": [
+        ".#####.",
+        "##...##",
+        "##..###",
+        "##.#.##",
+        "###..##",
+        "##...##",
+        ".#####.",
+    ],
+}
+
+# Crisp compact 3x5 font for "INTERNAL" / "SERVER ERROR" and the 9-row ring banner
+SMALL_FONT = {
+    "5": ["###", "#..", "###", "..#", "###"],
+    "0": ["###", "#.#", "#.#", "#.#", "###"],
+    "A": [".#.", "#.#", "###", "#.#", "#.#"],
+    "E": ["###", "#..", "##.", "#..", "###"],
+    "I": ["#", "#", "#", "#", "#"],
+    "L": ["#..", "#..", "#..", "#..", "###"],
+    "N": ["###", "#.#", "#.#", "#.#", "#.#"],
+    "O": ["###", "#.#", "#.#", "#.#", "###"],
+    "R": ["##.", "#.#", "##.", "#.#", "#.#"],
+    "S": ["###", "#..", "###", "..#", "###"],
+    "T": ["###", ".#.", ".#.", ".#.", ".#."],
+    "V": ["#.#", "#.#", "#.#", "#.#", ".#."],
+    " ": ["..", "..", "..", "..", ".."],
+}
+
 
 def fire(heat):
     """Color of glowing gas, heat 0 (dark) to 1 (white-hot)."""
@@ -19,13 +71,95 @@ def fire(heat):
     return mix(FIRE[int(pos)], FIRE[int(pos) + 1], pos % 1)
 
 
+def _text_width(text, font, gap=1):
+    if not text:
+        return 0
+    return sum(len(font[ch][0]) for ch in text) + gap * (len(text) - 1)
+
+
+def _draw_text(frame, text, font, x0, y0, color, shadow=None, gap=1, wrap_cols=None):
+    rows, cols = len(frame), len(frame[0])
+    x = x0
+    for ch in text:
+        glyph = font[ch]
+        w = len(glyph[0])
+        for gy, line in enumerate(glyph):
+            py = y0 + gy
+            if not (0 <= py < rows):
+                continue
+            for gx, c in enumerate(line):
+                if c == "#":
+                    px = x + gx
+                    if shadow is not None:
+                        sx = (px + 1) % wrap_cols if wrap_cols else px + 1
+                        sy = py + 1
+                        if 0 <= sx < cols and 0 <= sy < rows:
+                            frame[sy][sx] = shadow
+                    if wrap_cols:
+                        frame[py][px % wrap_cols] = color
+                    elif 0 <= px < cols:
+                        frame[py][px] = color
+        x += w + gap
+
+
 class ExplosionScreen:
-    """One mushroom cloud in the middle; two on the round display, whose shock waves meet in between."""
+    """One mushroom cloud in the middle; two on the round display, whose shock waves meet in between.
+
+    After the blast settles, the display crashes into a 500 Internal Server Error screen.
+    """
 
     def __init__(self, rows, cols, ring):
         self.rows, self.cols, self.ring = rows, cols, ring
         self.unit = 24 / rows  # everything below is measured in pixels of a display with 24 rows
         self.centers = [cols // 4, cols // 4 + cols // 2] if ring else [(cols - 1) / 2]
+        self._err_base = self._build_error_base()
+
+    def _build_error_base(self):
+        """Pre-render the static 500 Internal Server Error layout for this display."""
+        rows, cols = self.rows, self.cols
+        frame = [[ERR_BG] * cols for _ in range(rows)]
+        for x in range(cols):
+            frame[0][x] = ERR_BORDER
+            frame[rows - 1][x] = ERR_BORDER
+
+        if self.ring or rows < 24 or cols < 48:
+            # Round display: static border only; banner text scrolls smoothly in render_error()
+            return frame
+
+        # Square 24x48 display: big bold "500" + divider + "INTERNAL" + "SERVER ERROR"
+        w500 = _text_width("500", BIG_DIGITS, gap=2)
+        _draw_text(frame, "500", BIG_DIGITS, (cols - w500) // 2, 2, ERR_WHITE, shadow=ERR_SHADOW, gap=2)
+        for x in range(2, cols - 2):
+            frame[10][x] = ERR_DIVIDER
+
+        w_int = _text_width("INTERNAL", SMALL_FONT, gap=1)
+        _draw_text(frame, "INTERNAL", SMALL_FONT, (cols - w_int) // 2, 12, ERR_TEXT, gap=1)
+
+        w_srv = _text_width("SERVER ERROR", SMALL_FONT, gap=1)
+        _draw_text(frame, "SERVER ERROR", SMALL_FONT, (cols - w_srv) // 2, 18, ERR_WHITE, gap=1)
+        return frame
+
+    def render_error(self, err_into):
+        """Render the 500 Internal Server Error screen `err_into` seconds after the crash."""
+        frame = [list(row) for row in self._err_base]
+        rows, cols = self.rows, self.cols
+
+        if self.ring or rows < 24 or cols < 48:
+            top = max(1, (rows - 5) // 2)
+            # Single full-ring banner ("500 INTERNAL SERVER ERROR" = 94 px on 110-col ring) scrolling smoothly left
+            x0 = -int(err_into * 12)
+            _draw_text(frame, "500", SMALL_FONT, x0, top, ERR_WHITE, gap=1, wrap_cols=cols)
+            _draw_text(frame, "INTERNAL SERVER ERROR", SMALL_FONT, x0 + _text_width("500 ", SMALL_FONT, gap=1) + 1, top, ERR_TEXT, gap=1, wrap_cols=cols)
+            return frame
+
+        # Gentle progressive line reveal over the first 0.5 s (no strobing)
+        if err_into < 0.25:
+            for y in range(10, rows - 1):
+                frame[y] = [ERR_BG] * cols
+        elif err_into < 0.45:
+            for y in range(18, rows - 1):
+                frame[y] = [ERR_BG] * cols
+        return frame
 
     def across(self, x):
         """Horizontal distance to the nearest explosion, negative on its left."""
@@ -34,8 +168,7 @@ class ExplosionScreen:
             offsets = [(o + self.cols / 2) % self.cols - self.cols / 2 for o in offsets]
         return min(offsets, key=abs) * self.unit
 
-    def render(self, into):
-        """Frame at `into` seconds after the start."""
+    def _render_blast(self, into):
         grow = 1 - math.exp(-max(0.0, into - 0.3) / 1.2)
         hot = math.exp(-into / 2.6)
         flash = max(0.0, 1 - into / 1.6) ** 2
@@ -89,6 +222,22 @@ class ExplosionScreen:
             frame.append(row)
         self.draw_debris(frame, into - 0.3)
         return frame
+
+    def render(self, into):
+        """Frame at `into` seconds after the start."""
+        if into < BLAST_SECONDS:
+            return self._render_blast(into)
+        err_into = into - BLAST_SECONDS
+        err_frame = self.render_error(err_into)
+        if err_into >= ERROR_FADE:
+            return err_frame
+        blast_frame = self._render_blast(into)
+        k = err_into / ERROR_FADE
+        k = k * k * (3 - 2 * k)
+        return [
+            [tuple(int(a + (b - a) * k) for a, b in zip(p1, p2)) for p1, p2 in zip(r1, r2)]
+            for r1, r2 in zip(blast_frame, err_frame)
+        ]
 
     def draw_debris(self, frame, flying):
         """Glowing pieces that fly off in arcs and cool down, `flying` seconds after they were thrown."""

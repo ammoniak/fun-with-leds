@@ -59,6 +59,7 @@ BACKGROUND_CLIPS = {
     "simpsons": re.compile("^clip:.*simpson", re.IGNORECASE),
     "fahrstuhl": re.compile("^clip:.*fahrstuhl", re.IGNORECASE),
     "oiia": re.compile("^clip:.*oiia", re.IGNORECASE),
+    "doener_orbit": re.compile("^clip:.*orbit", re.IGNORECASE),
     "we_are_number_one": re.compile(r"^clip:.*number.?(one|1(?!\d))", re.IGNORECASE),
 }
 LONG_SOUND_MAX = 120.0   # these and the timetable are shown until the sound ends, but at most this long

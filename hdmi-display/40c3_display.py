@@ -22,7 +22,11 @@ import signal
 import struct
 import threading
 import time
+import sys
 import urllib.parse
+
+sys.path.insert(1, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # for the luxeria package
+from luxeria import orbit
 
 # --- Official 40C3 "Model Citizens" Palette (R, G, B) ---
 BG_DARK      = (3, 14, 3)
@@ -55,8 +59,11 @@ PALETTE = [GREEN, TEAL, PERIWINKLE, LAVENDER, HOT_PINK, ORANGE, AMBER]
 RICKROLL_BPM = 113.46
 RICKROLL_BPS = RICKROLL_BPM / 60.0
 
+ORBIT_EVERY = 60.0  # seconds; each idle minute ends with the 20 second Döner Orbit intro. 0 = only with its clip
+
 # Theme classification regexes (aligned with luxeria/speaker.py)
 THEME_RULES = [
+    ("orbit",     re.compile(r"orbit", re.IGNORECASE)),  # before doener: the clip may be called doener-orbit
     ("rickroll",  re.compile(r"rick.?roll", re.IGNORECASE)),
     ("pippi",     re.compile(r"pip+i.?langstrumpf", re.IGNORECASE)),
     ("explosion", re.compile(r"(explo|bomb|boom|nuk|atom|deton|blast)", re.IGNORECASE)),
@@ -833,6 +840,19 @@ class FastCanvas:
                     if bit == "#":
                         self.fill_rect(ox + rx * scale, y + ry * scale, bw, scale, col)
             ox += step
+
+
+class OrbitSurface:
+    """The canvas as a grid of big pixels, for luxeria/orbit.py."""
+
+    def __init__(self, canvas):
+        self.canvas = canvas
+        self.px = max(1, canvas.w // 80 if canvas.h >= canvas.w else canvas.h // 24)
+        self.w, self.h = math.ceil(canvas.w / self.px), math.ceil(canvas.h / self.px)
+
+    def rect(self, x, y, w, h, color):
+        p = self.px
+        self.canvas.fill_rect(math.floor(x) * p, math.floor(y) * p, int(w) * p, int(h) * p, color)
 
 
 class Congress40C3Renderer:
@@ -1619,8 +1639,26 @@ class Congress40C3Renderer:
             fs = max(1, w // 125)
             c.draw_text(f"{dot} LUXERIA - 40C3 {dot}", x + w // 2, y + h - 9 * fs, fs, TEAL)
 
+    def render_orbit(self, t, digit=""):
+        c = self.canvas
+        t %= orbit.DURATION
+        orbit.draw(OrbitSurface(c), t)
+        if self.portrait:
+            scale = max(1, c.w // 133)
+            if digit:
+                c.draw_text("YOU SUCCESSFULLY", c.w // 2, int(c.h * 0.94), scale, orbit.CREAM)
+                c.draw_text(f"DIALED {digit}", c.w // 2, int(c.h * 0.94) + 10 * scale, scale, orbit.AMBER)
+            elif t > orbit.DONE:  # the hint of the idle screen, also here
+                k = min(1.0, (t - orbit.DONE) / 0.5)
+                y = int(c.h * 0.27)
+                c.draw_text("TAKE OFF PHONE", c.w // 2, y, scale, blend(orbit.SPACE, orbit.CREAM, k))
+                c.draw_text("FOR ANIMATION", c.w // 2, y + 10 * scale, scale, blend(orbit.SPACE, orbit.TEAL, k))
+        return c.buf
+
     def render(self, t, state=None):
         st = state if isinstance(state, DisplayState) else DisplayState()
+        if st.mode == "active" and st.theme == "orbit":
+            return self.render_orbit(t, st.dialed_digit)
         c = self.canvas
         w, h = self.w, self.h
         is_active = st.mode == "active"
@@ -1845,11 +1883,16 @@ def main():
     t0 = time.monotonic()
     last_sig = ("idle", "", "")
     anim_t0 = t0
+    idle_t0 = t0
 
     try:
         while running:
             t_frame = time.monotonic()
             st = build_override_state() or detector.state
+            if st.mode != "idle":
+                idle_t0 = t_frame
+            elif ORBIT_EVERY and (t_frame - idle_t0) % ORBIT_EVERY >= ORBIT_EVERY - orbit.DURATION:
+                st = DisplayState(mode="active", sound="orbit", theme="orbit")
             sig = (st.mode, st.sound, st.dialed_digit)
             if sig != last_sig:
                 anim_t0 = t_frame

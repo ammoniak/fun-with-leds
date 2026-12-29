@@ -5,6 +5,7 @@ Drives the vertical `400×1280` HDMI bar display (`LC0784-01`) attached to the `
 - Shows a 40C3 ("Model Citizens") animation with blinking **`TAKE OFF PHONE FOR ANIMATION`**.
 - When the telephone receiver is lifted (`GET http://127.0.0.1:8080/display`), switches to **`PLEASE DIAL 1-2-3-4-5-6-7-8-9 OR 0`** + **`ONLY 1 NUMBER!`** + **`FOR ANIMATIONS`** with an animated DTMF keypad.
 - When a number is dialed (or a clip is triggered via pushbutton), displays **`YOU SUCCESSFULLY DIALED <N>`** together with custom pixel-art animations matching every clip (`YOU GOT RICKROLLED`, Pippi Langstrumpf, Explosion, Pink Fluffy Unicorns, Unattended Luggage, WLAN Kabel, Döner mit allem, Windows XP Error, Tetris, Simpsons, Elevator, Jeannie, Happy Cat, Umparken, Bahn/SBB, Fahrplan, Live On-Air, and any random clip).
+- Ends every idle minute with the 20 second intro **Döner Orbit** (`luxeria/orbit.py`); also plays with clips named "orbit". Interval: `ORBIT_EVERY`. Preview: `--test-clip orbit --test-time 6`. The Pi only restarts for changes in `hdmi-display/`, so touch a file there when only `luxeria/orbit.py` changed.
 
 ## Deploy & Auto-Update
 

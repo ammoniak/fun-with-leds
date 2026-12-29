@@ -61,7 +61,8 @@ sudo systemctl enable --now luxeria-display fun-with-leds-update.timer
 
 While the loudspeaker plays something, both displays show sound waves coming out of a
 loudspeaker, or out of a talking face if it is a voice (red waves: someone is speaking live). Clips with a name
-like "explosion", "bomb" or "boom" (`EXPLOSION_CLIPS`) set off a mushroom cloud instead, "unicorn" shows dancing unicorns, "fahrplan" a
+like "explosion", "bomb" or "boom" (`EXPLOSION_CLIPS`) set off a mushroom cloud instead, "unicorn" shows dancing unicorns, "gepaeck" a
+lonely suitcase, "fahrplan" a
 departure board and a train, and "rickroll" its background.
 The script asks the speaker once a second, with the guest token that `SPEAKER_LINK` leads to. If the speaker cannot be reached, nothing changes on the displays. Turn it off with
 `SPEAKER_ENABLED = False` in `luxeria/speaker.py`.

@@ -80,3 +80,10 @@ like "explosion", "bomb" or "boom" (`EXPLOSION_CLIPS`) set off a mushroom cloud 
 stays on while it is shown. The script asks the speaker once a second, with the guest token from the link in
 `qr_code.txt`. If the speaker cannot be reached, nothing changes on the displays. Turn it off with
 `SPEAKER_ENABLED = False` in `luxeria/speaker.py`.
+
+## Push button
+
+`button/` is the MicroPython program of the push button (ESP32-C3 with 65 LEDs around it). A short press or a
+long one (2 s) calls `/button?press=short` or `long` on the loudspeaker, which decides what to play. To
+install it, copy `button_secrets.example.py` to `button_secrets.py`, fill in the token, and run
+`button/deploy.sh COM3` (needs `pip install mpremote "mpy-cross==1.29.*"`). The token file is not in git.

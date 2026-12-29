@@ -18,6 +18,7 @@ from luxeria.gfx import scatter
 from luxeria.luggage import LUGGAGE_SECONDS, LuggageScreen
 from luxeria.timetable import TimetableScreen
 from luxeria.unicorns import UnicornScreen
+from luxeria.wlan_cable import WLAN_SECONDS, WlanCableScreen
 
 SPEAKER_ENABLED = True
 SPEAKER_LINK = "https://is.gd/hBf6Xd"  # leads to the speaker's web app, with a guest token at the end
@@ -37,6 +38,7 @@ EXPLOSION_CLIPS = re.compile("^clip:.*(explo|bomb|boom|nuk|atom|deton|blast)", r
 TIMETABLE_SOUNDS = re.compile("fahrplan|^vortrag$", re.IGNORECASE)  # vortrag: announcements of talks
 UNICORN_CLIPS = re.compile("^clip:.*(fluffy|unicorn|einhorn)", re.IGNORECASE)
 LUGGAGE_CLIPS = re.compile("^clip:.*(gep(ae|ä|a)ck|koffer|luggage)", re.IGNORECASE)
+WLAN_CLIPS = re.compile("^clip:.*(wlan|wi-?fi)", re.IGNORECASE)
 # Clips that show one of the backgrounds: name of the background -> clips
 BACKGROUND_CLIPS = {
     "rickroll": re.compile("^clip:.*rick.?roll", re.IGNORECASE),
@@ -130,6 +132,10 @@ def is_luggage(sound):
     return bool(sound and LUGGAGE_CLIPS.match(sound))
 
 
+def is_wlan(sound):
+    return bool(sound and WLAN_CLIPS.match(sound))
+
+
 def background_for(sound):
     """Name of the background to show with this sound, None for most."""
     return next((name for name, clips in BACKGROUND_CLIPS.items() if sound and clips.match(sound)), None)
@@ -141,6 +147,8 @@ def show_times(sound):
         return EXPLOSION_SECONDS, EXPLOSION_SECONDS
     if is_luggage(sound):  # to the end of the story
         return LUGGAGE_SECONDS, LONG_SOUND_MAX
+    if is_wlan(sound):
+        return WLAN_SECONDS, LONG_SOUND_MAX
     if is_timetable(sound) or is_unicorns(sound) or background_for(sound):
         return SPEAKER_MIN, LONG_SOUND_MAX
     return SPEAKER_MIN, SPEAKER_MAX
@@ -239,6 +247,7 @@ class SpeakerScreen:
         self.timetable = TimetableScreen(rows, cols, ring)
         self.unicorns = UnicornScreen(rows, cols, ring)
         self.luggage = LuggageScreen(rows, cols, ring)
+        self.wlan_cable = WlanCableScreen(rows, cols, ring)
 
         def pixels(shape):
             return [((rows - len(shape)) // 2 + y, (center - width // 2 + x) % cols)
@@ -262,6 +271,8 @@ class SpeakerScreen:
             return self.timetable.render(t, max(0.0, t - began))
         if is_luggage(sound):
             return self.luggage.render(max(0.0, t - began))
+        if is_wlan(sound):
+            return self.wlan_cable.render(max(0.0, t - began))
         if is_unicorns(sound):
             return self.unicorns.render(max(0.0, t - began))
         colors = []

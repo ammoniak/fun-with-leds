@@ -53,6 +53,7 @@ BACKGROUND_CLIPS = {
     "free_mp3": re.compile("^clip:.*free.?mp3", re.IGNORECASE),
     "i_dream_of_jeannie": re.compile("^clip:.*jeannie", re.IGNORECASE),
     "tetris": re.compile("^clip:.*tetris", re.IGNORECASE),
+    "windows_error": re.compile("^clip:windows-xp-error-song", re.IGNORECASE),
 }
 LONG_SOUND_MAX = 120.0   # these and the timetable are shown until the sound ends, but at most this long
 WAVE_LIVE = (255, 30, 20)  # color while someone speaks live; other sounds get rainbow waves

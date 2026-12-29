@@ -20,6 +20,7 @@ from luxeria.luggage import LUGGAGE_SECONDS, LuggageScreen
 from luxeria.staff import STAFF_SECONDS, StaffScreen
 from luxeria.timetable import TimetableScreen
 from luxeria.unicorns import UnicornScreen
+from luxeria.winxp import WINXP_SECONDS, WinXpScreen
 from luxeria.wlan_cable import WLAN_SECONDS, WlanCableScreen
 
 SPEAKER_ENABLED = True
@@ -42,6 +43,7 @@ UNICORN_CLIPS = re.compile("^clip:.*(fluffy|unicorn|einhorn)", re.IGNORECASE)
 LUGGAGE_CLIPS = re.compile("^clip:.*(gep(ae|ä|a)ck|koffer|luggage)", re.IGNORECASE)
 DOENER_CLIPS = re.compile("^clip:.*(d(oe|ö|o)ner|alem|kebab|kebap|allem)", re.IGNORECASE)
 STAFF_CLIPS = re.compile("^clip:.*(personal|mangel|staff|lokf(ue|ü|u)hrer)", re.IGNORECASE)
+WINXP_CLIPS = re.compile("^clip:.*(windows|win.?xp|xp.?err|bsod|boot.?fehler)", re.IGNORECASE)
 WLAN_CLIPS = re.compile("^clip:.*(wlan|wi-?fi)", re.IGNORECASE)
 # Clips that show one of the backgrounds: name of the background -> clips
 BACKGROUND_CLIPS = {
@@ -144,6 +146,10 @@ def is_staff(sound):
     return bool(sound and STAFF_CLIPS.match(sound))
 
 
+def is_winxp(sound):
+    return bool(sound and WINXP_CLIPS.match(sound))
+
+
 def is_wlan(sound):
     return bool(sound and WLAN_CLIPS.match(sound))
 
@@ -163,6 +169,8 @@ def show_times(sound):
         return DOENER_SECONDS, LONG_SOUND_MAX
     if is_staff(sound):
         return STAFF_SECONDS, LONG_SOUND_MAX
+    if is_winxp(sound):
+        return WINXP_SECONDS, LONG_SOUND_MAX
     if is_wlan(sound):
         return WLAN_SECONDS, LONG_SOUND_MAX
     if is_timetable(sound) or is_unicorns(sound) or background_for(sound):
@@ -265,6 +273,7 @@ class SpeakerScreen:
         self.luggage = LuggageScreen(rows, cols, ring)
         self.doener = DoenerScreen(rows, cols, ring)
         self.staff = StaffScreen(rows, cols, ring)
+        self.winxp = WinXpScreen(rows, cols, ring)
         self.wlan_cable = WlanCableScreen(rows, cols, ring)
 
         def pixels(shape):
@@ -293,6 +302,8 @@ class SpeakerScreen:
             return self.doener.render(max(0.0, t - began))
         if is_staff(sound):
             return self.staff.render(max(0.0, t - began))
+        if is_winxp(sound):
+            return self.winxp.render(max(0.0, t - began))
         if is_wlan(sound):
             return self.wlan_cable.render(max(0.0, t - began))
         if is_unicorns(sound):

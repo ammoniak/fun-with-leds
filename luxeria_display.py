@@ -48,6 +48,7 @@ TEXT_BACKGROUND = {(255, 255, 255): 0.3, (0, 0, 0): 0.9}
 TEXT_BACKGROUND_FADE = 6  # font pixels over which that level blends back into BACKGROUND_LEVEL
 BACKGROUND_INTERVAL = 30.0  # seconds each background is shown before switching to the next
 BACKGROUND_CROSSFADE = 3.0  # seconds to blend from one background into the next
+READY_AHEAD = 8.0          # seconds before its turn to check whether e.g. the camera is there
 
 BACKGROUND_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "backgrounds")
 
@@ -55,6 +56,7 @@ EPOCH = 1767225600  # 2026-01-01 UTC; keeps the clock-based time values small
 
 SPEAKER = speaker.SpeakerWatch(speaker.SPEAKER_LINK, lambda: time.time() - EPOCH)
 BACKGROUNDS = load_backgrounds(BACKGROUND_DIR)
+SKIPPED = {}  # background -> (start of the turn it is skipped in, time it was not ready)
 
 
 class Display:
@@ -161,15 +163,48 @@ def blend(old, new, k):
             for ro, rn in zip(old, new)]
 
 
+def time_unready(background, t):
+    """Seconds since this background had nothing to show, or None if it is fine.
+
+    Only for backgrounds with a ready() function, such as the camera. Once it was not ready,
+    it stays skipped until its next turn, so a shaky connection doesn't switch back and forth.
+    """
+    if background.ready is None:
+        return None
+    turn = round(t - seconds_into(background, t))
+    if SKIPPED.get(background, (None, 0))[0] != turn:
+        if background.ready():
+            return None
+        SKIPPED[background] = turn, t
+    since = SKIPPED[background][1]
+    return math.inf if since - turn < 1 else max(0.0, t - since)  # not there from the start: no fade
+
+
 def scene(d, t):
     """Current background with its text; switches every BACKGROUND_INTERVAL with a crossfade."""
     levels = d.column_levels(t)
 
-    def with_text(background):
-        frame = background(d, t, levels, seconds_into(background, t))
+    def draw(background, into):
+        frame = background(d, t, levels, into)
         if background.show_text:
             d.draw_text(frame, t)
         return frame
+
+    def with_text(background):
+        into = seconds_into(background, t)
+        unready = time_unready(background, t)
+        if unready is None:
+            return draw(background, into)
+        # Skip it: the next background that needs no check starts early.
+        first = BACKGROUNDS.index(background) + 1
+        following = next((b for b in BACKGROUNDS[first:] + BACKGROUNDS[:first] if b.ready is None), background)
+        if unready >= BACKGROUND_CROSSFADE:
+            return draw(following, into)
+        return blend(draw(background, into), draw(following, into), unready / BACKGROUND_CROSSFADE)
+
+    for background in BACKGROUNDS:  # let it connect shortly before its turn
+        if background.ready and seconds_into(background, t) > len(BACKGROUNDS) * BACKGROUND_INTERVAL - READY_AHEAD:
+            background.ready()
 
     current = min(BACKGROUNDS, key=lambda background: seconds_into(background, t))
     into = seconds_into(current, t)

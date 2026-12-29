@@ -26,3 +26,7 @@ Helpers such as `mix`, `scatter` and `PERLIN` are in `luxeria/gfx.py`.
 
 Set `SHOW_TEXT = False` in the file to show the background without the scrolling text
 (as `40_transalpin.py` does).
+
+If a background depends on something that may be missing, define `ready()` as well (as `98_camera.py`
+does). It is called from a few seconds before the background's turn; while it returns False the
+background is skipped and the next one starts early. It must return at once.

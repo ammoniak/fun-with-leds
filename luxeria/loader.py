@@ -9,7 +9,8 @@ def load_backgrounds(directory):
     """Return the render functions of all backgrounds in the directory, sorted by file name.
 
     Each file defines render(d, t, levels, into), and SHOW_TEXT = False if the scrolling text
-    should not be drawn on top; that ends up as render.show_text. Files whose name starts with
+    should not be drawn on top; that ends up as render.show_text. A file can also define ready(),
+    which says whether it has something to show; otherwise its turn is skipped. Files whose name starts with
     "_" or "." are left out, and so is a file that fails to load, so one broken animation does
     not stop the rest.
     """
@@ -33,6 +34,7 @@ def load_backgrounds(directory):
             continue
         module.render.show_text = bool(getattr(module, "SHOW_TEXT", True))
         module.render.background_name = name
+        module.render.ready = getattr(module, "ready", None)
         backgrounds.append(module.render)
         names.append(name)
     if not backgrounds:

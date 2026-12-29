@@ -7,31 +7,31 @@ WIDTH, HEIGHT = 48, 24
 FRAME_BYTES = WIDTH * HEIGHT * 3
 TIMEOUT = 3.0            # seconds without data until the connection counts as lost
 RETRY = 3.0              # seconds between attempts to connect
-IDLE = 5.0               # disconnect after nobody asked for a picture for this long
-FRESH = 2.0              # a picture older than this is not shown any more
+IDLE = 5.0               # disconnect after nobody asked for this long
+FRESH = 2.0              # a picture older than this means the camera is gone
 GAIN_MAX = 4.0           # dark pictures are brightened at most this much
 TARGET = 235             # brightness the light parts of the picture are brought to
 GAMMA = 0.8              # below 1 also lifts the dark parts
 
 
 class Camera:
-    """Reads the stream in the background, but only while its picture is being shown."""
+    """Reads the stream in the background, but only while someone asks for it."""
 
     def __init__(self, url):
         self.url = url
-        self.picture, self.received = None, 0.0
+        self.picture, self.received = bytes(FRAME_BYTES), -FRESH
         self.asked, self.running = 0.0, False
         self.gain = 1.0
         self.status = None
 
-    def latest(self):
-        """The newest frame as brightened RGB bytes, or None without a recent one."""
+    def ready(self):
+        """Whether self.picture (brightened RGB bytes) is a recent one."""
         now = time.monotonic()
         self.asked = now
         if not self.running:
             self.running = True
             threading.Thread(target=self._run, daemon=True).start()
-        return self.picture if now - self.received < FRESH else None
+        return now - self.received < FRESH
 
     def _log(self, status):
         if status != self.status:

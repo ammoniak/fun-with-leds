@@ -9,6 +9,7 @@ TIMEOUT = 3.0            # seconds without data until the connection counts as l
 RETRY = 3.0              # seconds between attempts to connect
 IDLE = 5.0               # disconnect after nobody asked for this long
 FRESH = 2.0              # a picture older than this means the camera is gone
+BLACK = 10               # a picture whose light parts are darker than this counts as no picture
 GAIN_MAX = 4.0           # dark pictures are brightened at most this much
 TARGET = 235             # brightness the light parts of the picture are brought to
 GAMMA = 0.8              # below 1 also lifts the dark parts
@@ -61,11 +62,15 @@ class Camera:
                 data = stream.read(FRAME_BYTES)
                 if len(data) < FRAME_BYTES:
                     raise EOFError
-                self.picture, self.received = self._brighten(data), time.monotonic()
+                light = sorted(data)[int(FRAME_BYTES * 0.98)]
+                if light < BLACK:
+                    if time.monotonic() - self.received >= FRESH:
+                        self._log("sends only black pictures")
+                    continue
+                self.picture, self.received = self._brighten(data, light), time.monotonic()
                 self._log("connected")
 
-    def _brighten(self, data):
-        light = max(1, sorted(data)[int(FRAME_BYTES * 0.98)])
+    def _brighten(self, data, light):
         gain = min(GAIN_MAX, max(1.0, TARGET / light))
         self.gain += (gain - self.gain) * 0.1  # slowly, so the picture doesn't flicker
         return data.translate(bytes(min(255, int(255 * min(1.0, v * self.gain / 255) ** GAMMA)) for v in range(256)))

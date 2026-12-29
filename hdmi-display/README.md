@@ -3,6 +3,7 @@
 Drives the vertical `400×1280` HDMI bar display (`LC0784-01`) attached to the `c3dingdong` Raspberry Pi directly over the Linux framebuffer (`/dev/fb0`), in plain Python 3 with zero external dependencies.
 
 - Shows a 40C3 ("Model Citizens") animation with blinking **`TAKE OFF PHONE FOR ANIMATION`**.
+- When the telephone receiver is lifted (active SIP/RTP call), switches to **`PLEASE DIAL 1-2-3-4-5-6-7-8-9 OR 0 FOR ANIMATIONS`** with an animated DTMF keypad.
 - Automatically switches to a beat-synced **`YOU GOT RICKROLLED`** screen (with dancing pixel-art Rick Astley) whenever `rickroll` is triggered via pushbutton or phone call.
 
 ## Deploy & Auto-Update

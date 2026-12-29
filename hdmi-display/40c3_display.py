@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
 40C3 ("Model Citizens") HDMI Framebuffer Display for Raspberry Pi OS Lite (/dev/fb0).
-Shows blinking "TAKE OFF PHONE FOR ANIMATION" in idle mode, and switches automatically
-to "YOU GOT RICKROLLED" whenever the Rickroll clip/video is triggered via pushbutton
-or phone call.
+- Idle (on-hook): blinking "TAKE OFF PHONE FOR ANIMATION"
+- Off-hook (active phone call): "PLEASE DIAL 1-2-3-4-5-6-7-8-9 OR 0 FOR ANIMATIONS"
+- Rickroll active (via button or phone call): beat-synced "YOU GOT RICKROLLED"
 """
 
 import argparse
@@ -13,6 +13,7 @@ import json
 import math
 import mmap
 import os
+import pwd
 import re
 import signal
 import struct
@@ -24,10 +25,12 @@ import urllib.parse
 BG_DARK     = (3, 14, 3)
 BG_CARD_ON  = (36, 8, 24)
 BG_CARD_OFF = (6, 18, 8)
+BG_DIAL     = (3, 14, 20)
+BG_DIAL_CARD = (7, 26, 34)
 BG_RICK     = (16, 4, 20)
 BG_RICK_ON  = (48, 10, 34)
 BG_RICK_ALT = (28, 12, 42)
-SHADOW_DARK = (8, 2, 12)
+SHADOW_DARK = (4, 6, 10)
 NEUTRAL     = (223, 238, 213)
 GREEN       = (117, 215, 75)
 TEAL        = (19, 210, 195)
@@ -208,7 +211,9 @@ FONT_5X7 = {
     "[": [".###.", ".#...", ".#...", ".#...", ".#...", ".#...", ".###."],
     "]": [".###.", "...#.", "...#.", "...#.", "...#.", "...#.", ".###."],
     "-": [".....", ".....", ".....", "#####", ".....", ".....", "....."],
+    "+": [".....", "..#..", "..#..", "#####", "..#..", "..#..", "....."],
     "*": [".....", "..#..", ".###.", "..#..", ".....", ".....", "....."],
+    "#": [".#.#.", "#####", ".#.#.", ".#.#.", "#####", ".#.#.", "....."],
     " ": [".....", ".....", ".....", ".....", ".....", ".....", "....."],
 }
 
@@ -229,12 +234,22 @@ def scale_col(c, f):
     )
 
 
+def _lookup_intercom_uid():
+    try:
+        return pwd.getpwnam("intercom").pw_uid
+    except KeyError:
+        return None
+
+
+INTERCOM_UID = _lookup_intercom_uid()
+
+
 def _proc_playing_state():
     """Inspect local Linux /proc for running aplay clip processes.
 
     Returns ("rickroll", True) if aplay is playing rickroll,
     ("other", True) if aplay is playing another clip, or (None, False) if idle/unavailable.
-     Works even if guest HTTP access on intercom is disabled or tokens rotate.
+    Works even if guest HTTP access on intercom is disabled or tokens rotate.
     """
     if not os.path.isdir("/proc"):
         return None, False
@@ -269,21 +284,73 @@ def _proc_playing_state():
     return None, False
 
 
-class RickrollDetector:
-    """Watches the local Pi intercom (both /proc aplay and localhost HTTP status) for Rickroll."""
+def _proc_sip_call_active(udp_path="/proc/net/udp", target_uid=INTERCOM_UID):
+    """Detect an active SIP/RTP telephone call (receiver off-hook) via /proc/net/udp.
 
-    POLL_S = 0.35
-    MIN_SHOW_S = 4.0
-    HOLD_S = 0.8
-    MAX_SHOW_S = 120.0
+    telefon.py keeps one connected UDP socket to the SIP PBX (rem_address != 00000000:0000, port 5060 = 13C4)
+    and opens a second unconnected UDP RTP socket bound to self.ip (local_ip != 00000000/0100007F,
+    rem_address == 00000000:0000) strictly for the duration of an active call.
+    """
+    try:
+        with open(udp_path, "r", encoding="utf-8") as f:
+            lines = f.readlines()[1:]
+    except OSError:
+        return False
+
+    sip_uid = target_uid
+    sip_ip = None
+    rows = []
+    for line in lines:
+        cols = line.split()
+        if len(cols) < 8:
+            continue
+        local_ip = cols[1].split(":")[0]
+        rem_addr = cols[2]
+        st = cols[3]
+        try:
+            uid = int(cols[7])
+        except ValueError:
+            continue
+        rows.append((uid, local_ip, rem_addr, st))
+        if st == "01" and rem_addr.upper().endswith(":13C4"):
+            if sip_uid is None:
+                sip_uid = uid
+            if uid == sip_uid:
+                sip_ip = local_ip
+
+    if sip_uid is None:
+        return False
+
+    for uid, local_ip, rem_addr, _st in rows:
+        if uid != sip_uid:
+            continue
+        if rem_addr != "00000000:0000":
+            continue
+        if local_ip in ("00000000", "0100007F"):
+            continue
+        if sip_ip is None or local_ip == sip_ip:
+            return True
+    return False
+
+
+class IntercomDetector:
+    """Watches the local Pi intercom for active phone calls (off-hook) and Rickroll playback."""
+
+    POLL_S = 0.20
+    MIN_RICK_S = 4.0
+    HOLD_RICK_S = 0.8
+    MAX_RICK_S = 120.0
+    HOLD_CALL_S = 0.35
 
     def __init__(self, api_url="", api_token="", api_token_file=""):
         self.api_url = api_url or "http://127.0.0.1:8080/"
         self.api_token = api_token.strip()
         self.api_token_file = api_token_file
-        self._active = False
-        self._since = -1e9
-        self._until = -1e9
+        self._rickroll = False
+        self._rick_since = -1e9
+        self._rick_until = -1e9
+        self._offhook = False
+        self._call_until = -1e9
         self._stop = False
 
     def start(self):
@@ -294,8 +361,12 @@ class RickrollDetector:
         self._stop = True
 
     @property
-    def active(self):
-        return self._active
+    def rickroll(self):
+        return self._rickroll
+
+    @property
+    def offhook(self):
+        return self._offhook
 
     def _read_token(self):
         if self.api_token:
@@ -308,8 +379,8 @@ class RickrollDetector:
                 return ""
         return ""
 
-    def _api_playing_state(self, conn_box):
-        """Query intercom HTTP status; returns ('rickroll'|'other'|None, ok)."""
+    def _api_state(self, conn_box):
+        """Query intercom HTTP status; returns (sound_kind, api_calling, ok)."""
         parsed = urllib.parse.urlsplit(self.api_url)
         host = parsed.hostname or "127.0.0.1"
         port = parsed.port or (443 if parsed.scheme == "https" else 80)
@@ -322,13 +393,13 @@ class RickrollDetector:
             try:
                 if conn is None:
                     cls = http.client.HTTPSConnection if parsed.scheme == "https" else http.client.HTTPConnection
-                    conn = cls(host, port, timeout=1.5)
+                    conn = cls(host, port, timeout=1.2)
                     conn_box[0] = conn
                 conn.request("GET", path, headers=headers)
                 resp = conn.getresponse()
                 body = resp.read()
                 if resp.status != 200:
-                    return None, False
+                    return None, False, False
                 info = json.loads(body)
                 break
             except Exception:
@@ -339,38 +410,51 @@ class RickrollDetector:
                         pass
                     conn_box[0] = None
         if info is None:
-            return None, False
+            return None, False, False
 
+        phone_info = info.get("phone")
+        api_calling = bool(isinstance(phone_info, dict) and phone_info.get("calling"))
         sound = str(info.get("sound") or "")
         playing = str(info.get("playing") or "")
         if RICKROLL_RE.search(sound) or RICKROLL_RE.search(playing):
-            return "rickroll", True
+            return "rickroll", api_calling, True
         if info.get("talking") or sound or playing:
-            return "other", True
-        return None, True
+            return "other", api_calling, True
+        return None, api_calling, True
 
     def _run(self):
         conn_box = [None]
         while not self._stop:
             now = time.monotonic()
             proc_kind, _ = _proc_playing_state()
-            api_kind, _ = self._api_playing_state(conn_box)
+            udp_calling = _proc_sip_call_active()
+            api_kind, api_calling, _ = self._api_state(conn_box)
 
+            # 1. Rickroll state
             is_rick = proc_kind == "rickroll" or api_kind == "rickroll"
             is_other = not is_rick and (proc_kind == "other" or api_kind == "other")
 
             if is_rick:
-                if not self._active:
-                    self._since = now
-                self._until = min(self._since + self.MAX_SHOW_S, max(self._since + self.MIN_SHOW_S, now + self.HOLD_S))
-                self._active = now < self._until
+                if not self._rickroll:
+                    self._rick_since = now
+                self._rick_until = min(
+                    self._rick_since + self.MAX_RICK_S,
+                    max(self._rick_since + self.MIN_RICK_S, now + self.HOLD_RICK_S),
+                )
+                self._rickroll = now < self._rick_until
             elif is_other:
-                # Another clip or live announcement took over the speaker -> switch back immediately
-                self._active = False
-                self._until = -1e9
+                self._rickroll = False
+                self._rick_until = -1e9
             else:
-                if self._active and now >= self._until:
-                    self._active = False
+                if self._rickroll and now >= self._rick_until:
+                    self._rickroll = False
+
+            # 2. Phone receiver off-hook (active SIP/RTP call)
+            if udp_calling or api_calling:
+                self._call_until = now + self.HOLD_CALL_S
+                self._offhook = True
+            elif self._offhook and now >= self._call_until:
+                self._offhook = False
 
             time.sleep(self.POLL_S)
 
@@ -453,19 +537,20 @@ class FastCanvas:
             py = cy + math.sin(a) * r
             self.fill_rect(px - thick * 0.5, py - thick * 0.5, thick, thick, rgb)
 
-    def draw_text(self, text, cx, y, scale, rgb, spacing=1, bold=False):
+    def draw_text(self, text, cx, y, scale, rgb, spacing=1, bold=False, char_colors=None):
         text = text.upper()
         glyph_w = 5 * scale
         step = glyph_w + spacing * scale
         total_w = len(text) * step - spacing * scale
         ox = int(cx - total_w * 0.5)
         bw = scale + (1 if bold and scale >= 3 else 0)
-        for ch in text:
+        for idx, ch in enumerate(text):
+            col = char_colors[idx] if char_colors is not None else rgb
             rows = FONT_5X7.get(ch, FONT_5X7[" "])
             for ry, line in enumerate(rows):
                 for rx, bit in enumerate(line):
                     if bit == "#":
-                        self.fill_rect(ox + rx * scale, y + ry * scale, bw, scale, rgb)
+                        self.fill_rect(ox + rx * scale, y + ry * scale, bw, scale, col)
             ox += step
 
 
@@ -485,6 +570,15 @@ class Congress40C3Renderer:
             top_col=GREEN,
             motto="MODEL CITIZENS",
             motto_col=NEUTRAL,
+        )
+        self.bg_offhook = self._build_bg(
+            bg_col=BG_DIAL,
+            accent_col=TEAL,
+            tab_accent=GREEN,
+            top_tag="[ * LINE CONNECTED * ]",
+            top_col=TEAL,
+            motto="PHONE OFF-HOOK",
+            motto_col=GREEN,
         )
         self.bg_rickroll = self._build_bg(
             bg_col=BG_RICK,
@@ -640,6 +734,53 @@ class Congress40C3Renderer:
             c.draw_arc_dots(cx, cy, rad, -0.55, 0.55, acol, thick=th, steps=9)
             c.draw_arc_dots(cx, cy, rad, math.pi - 0.55, math.pi + 0.55, acol, thick=th, steps=9)
 
+    def _draw_dialpad_icon(self, cx, cy, scale, active_slot):
+        """Animated 3x4 telephone DTMF keypad lighting up keys 1..9 and 0 in turn."""
+        c = self.canvas
+        btn_w = max(8, int(13 * scale))
+        btn_h = max(6, int(10 * scale))
+        gap = max(3, int(4 * scale))
+        pad_w = 3 * btn_w + 2 * gap
+        pad_h = 4 * btn_h + 3 * gap
+        ox = cx - pad_w // 2
+        oy = cy - pad_h // 2
+
+        # Outer keypad frame
+        frame_pad = max(4, int(5 * scale))
+        c.fill_rect(ox - frame_pad, oy - frame_pad, pad_w + frame_pad * 2, pad_h + frame_pad * 2, BG_DIAL)
+        c.stroke_rect(
+            ox - frame_pad,
+            oy - frame_pad,
+            pad_w + frame_pad * 2,
+            pad_h + frame_pad * 2,
+            TEAL,
+            thick=max(2, int(1.6 * scale)),
+        )
+
+        layout = [
+            ("1", 0), ("2", 1), ("3", 2),
+            ("4", 3), ("5", 4), ("6", 5),
+            ("7", 6), ("8", 7), ("9", 8),
+            ("*", -1), ("0", 9), ("#", -1),
+        ]
+        txt_s = max(1, int(round(1.15 * scale)))
+        for idx, (label, slot) in enumerate(layout):
+            r, col_i = divmod(idx, 3)
+            bx = ox + col_i * (btn_w + gap)
+            by = oy + r * (btn_h + gap)
+            hot = slot == active_slot
+            if hot:
+                bg = AMBER
+                fg = SHADOW_DARK
+            elif slot >= 0:
+                bg = blend(BG_DIAL_CARD, TEAL, 0.30)
+                fg = NEUTRAL
+            else:
+                bg = blend(BG_DIAL_CARD, PERIWINKLE, 0.16)
+                fg = scale_col(PERIWINKLE, 0.65)
+            c.fill_rect(bx, by, btn_w, btn_h, bg)
+            c.draw_text(label, bx + btn_w // 2, by + (btn_h - 7 * txt_s) // 2, txt_s, fg)
+
     def _draw_note(self, cx, cy, px, col):
         c = self.canvas
         ox = cx - (7 * px) // 2
@@ -663,7 +804,6 @@ class Congress40C3Renderer:
         ox = cx + sway - (cols_n * px) // 2
         oy = cy + bounce - (rows_n * px) // 2
 
-        # Soft spotlight halo behind Rick
         spot_col = blend(BG_RICK_ON, HOT_PINK if beat_idx % 2 == 0 else TEAL, 0.22)
         c.fill_rect(ox - px * 2, oy + rows_n * px - px * 2, (cols_n + 4) * px, px * 2, spot_col)
 
@@ -675,7 +815,6 @@ class Congress40C3Renderer:
                 draw_x = (cols_n - 1 - rx) if mirror < 0 else rx
                 c.fill_rect(ox + draw_x * px, oy + ry * px, px, px, col)
 
-        # Bouncing musical notes on both sides
         note_px = max(2, (px * 2) // 3)
         left_y = cy - int(math.sin(beat_pos * math.pi * 1.0) * px * 3.0) - px * 2
         right_y = cy + int(math.sin(beat_pos * math.pi * 1.0) * px * 3.0) - px * 2
@@ -743,6 +882,98 @@ class Congress40C3Renderer:
             c.draw_text("TAKE OFF PHONE", text_cx, y + int(h * 0.22), ls_hero, num_col, bold=True)
             c.draw_text("FOR ANIMATION", text_cx, y + int(h * 0.56), ls_sub, urg_col, bold=True)
 
+    def _draw_offhook_card(self, x, y, w, h, t):
+        """Steady, high-contrast dial prompt shown while the receiver is picked up."""
+        c = self.canvas
+        pulse = 0.5 + 0.5 * math.sin(t * 4.0)
+        active_slot = int(t * 2.8) % 10  # sweeps 0..8 -> digits 1..9, 9 -> digit 0
+
+        fill = blend(BG_DIAL_CARD, TEAL, 0.08 * pulse)
+        border = blend(TEAL, GREEN, pulse)
+        thick = max(3, min(w, h) // 55)
+
+        c.fill_rect(x, y, w, h, fill)
+        c.stroke_rect(x, y, w, h, border, thick=thick)
+
+        tk_col = AMBER
+        ins = max(5, min(w, h) // 32)
+        tl = max(10, min(w, h) // 16)
+        tt = max(2, thick // 2)
+        c.fill_rect(x + ins, y + ins, tl, tt, tk_col)
+        c.fill_rect(x + ins, y + ins, tt, tl, tk_col)
+        c.fill_rect(x + w - ins - tl, y + ins, tl, tt, tk_col)
+        c.fill_rect(x + w - ins - tt, y + ins, tt, tl, tk_col)
+        c.fill_rect(x + ins, y + h - ins - tt, tl, tt, tk_col)
+        c.fill_rect(x + ins, y + h - ins - tl, tt, tl, tk_col)
+        c.fill_rect(x + w - ins - tl, y + h - ins - tt, tl, tt, tk_col)
+        c.fill_rect(x + w - ins - tt, y + h - ins - tl, tt, tl, tk_col)
+
+        # Color digits brightly, hyphens softly, and spotlight the currently sweeping digit!
+        digits_str = "1-2-3-4-5-6-7-8-9"
+        digit_cols = []
+        for idx, ch in enumerate(digits_str):
+            if ch == "-":
+                digit_cols.append(scale_col(TEAL, 0.65))
+            else:
+                d_slot = idx // 2
+                digit_cols.append(HOT_PINK if d_slot == active_slot else AMBER)
+
+        or0_cols = [
+            NEUTRAL,
+            NEUTRAL,
+            NEUTRAL,
+            HOT_PINK if active_slot == 9 else AMBER,
+        ]
+
+        if self.portrait:
+            cx = x + w // 2
+            pad_sc = max(1.0, min(w / 195.0, h / 340.0))
+            self._draw_dialpad_icon(cx, y + int(h * 0.18), pad_sc, active_slot)
+
+            # "PLEASE DIAL" (11 chars -> 65*scale)
+            ls_please = max(2, min((w - 28) // 66, h // 115))
+            y_please = y + int(h * 0.37)
+            c.draw_text("PLEASE DIAL", cx + 2, y_please + 2, ls_please, SHADOW_DARK, bold=True)
+            c.draw_text("PLEASE DIAL", cx, y_please, ls_please, NEUTRAL, bold=True)
+
+            # "1-2-3-4-5-6-7-8-9" (17 chars -> 101*scale; at w=344 -> scale=3 -> 303px)
+            ls_nums = max(2, min((w - 24) // 101, h // 140))
+            y_nums = y + int(h * 0.485)
+            c.draw_text(digits_str, cx + 2, y_nums + 2, ls_nums, SHADOW_DARK, bold=True)
+            c.draw_text(digits_str, cx, y_nums, ls_nums, AMBER, bold=True, char_colors=digit_cols)
+
+            # "OR 0" (4 chars -> 23*scale)
+            ls_or0 = max(2, min((w - 28) // 55, h // 115))
+            y_or0 = y + int(h * 0.58)
+            c.draw_text("OR 0", cx + 2, y_or0 + 2, ls_or0, SHADOW_DARK, bold=True)
+            c.draw_text("OR 0", cx, y_or0, ls_or0, AMBER, bold=True, char_colors=or0_cols)
+
+            div_w = int(w * 0.72)
+            c.fill_rect(x + (w - div_w) // 2, y + int(h * 0.69), div_w, max(3, h // 140), TEAL)
+
+            # "FOR" + "ANIMATIONS" (10 chars -> 59*scale)
+            ls_for = max(2, min((w - 28) // 90, h // 180))
+            ls_anim = max(2, min((w - 28) // 62, h // 125))
+            c.draw_text("FOR", cx, y + int(h * 0.735), ls_for, TEAL, bold=True)
+            y_anim = y + int(h * 0.815)
+            c.draw_text("ANIMATIONS", cx + 2, y_anim + 2, ls_anim, SHADOW_DARK, bold=True)
+            c.draw_text("ANIMATIONS", cx, y_anim, ls_anim, GREEN, bold=True)
+        else:
+            pad_sc = max(1.0, h / 170.0)
+            self._draw_dialpad_icon(x + int(w * 0.15), y + h // 2, pad_sc, active_slot)
+
+            text_cx = x + int(w * 0.61)
+            text_w = int(w * 0.68)
+            ls_please = max(2, min(text_w // 75, h // 48))
+            ls_nums = max(2, min(text_w // 104, h // 48))
+            ls_or0 = max(2, min(text_w // 75, h // 48))
+            ls_anim = max(2, min(text_w // 88, h // 48))
+
+            c.draw_text("PLEASE DIAL", text_cx, y + int(h * 0.13), ls_please, NEUTRAL, bold=True)
+            c.draw_text(digits_str, text_cx, y + int(h * 0.35), ls_nums, AMBER, bold=True, char_colors=digit_cols)
+            c.draw_text("OR 0", text_cx, y + int(h * 0.56), ls_or0, AMBER, bold=True, char_colors=or0_cols)
+            c.draw_text("FOR ANIMATIONS", text_cx, y + int(h * 0.77), ls_anim, GREEN, bold=True)
+
     def _draw_rickroll_card(self, x, y, w, h, t):
         c = self.canvas
         beat_pos = t * RICKROLL_BPS
@@ -781,7 +1012,6 @@ class Congress40C3Renderer:
             rick_px = max(3, min(w // 44, h // 72))
             self._draw_dancing_rick(x + w // 2, y + int(h * 0.22), rick_px, t)
 
-            # "YOU GOT" (7 chars -> 41*scale) & "RICKROLLED" (10 chars -> 59*scale)
             ls_you = max(2, min((w - 28) // 42, h // 95))
             ls_rr = max(2, min((w - 28) // 60, h // 112))
             cx = x + w // 2
@@ -794,7 +1024,6 @@ class Congress40C3Renderer:
             c.draw_text("RICKROLLED", cx + 3, y_rr + 3, ls_rr, SHADOW_DARK, bold=True)
             c.draw_text("RICKROLLED", cx, y_rr, ls_rr, rr_col, bold=True)
 
-            # Segmented neon beat bar
             div_w = int(w * 0.74)
             div_x = x + (w - div_w) // 2
             div_y = y + int(h * 0.65)
@@ -831,7 +1060,7 @@ class Congress40C3Renderer:
 
             c.draw_text("NEVER GONNA GIVE YOU UP!", text_cx, y + int(h * 0.74), ls_sub, sub1_col, bold=True)
 
-    def _draw_bottom_bars(self, x, y, w, h, t, rickroll=False):
+    def _draw_bottom_bars(self, x, y, w, h, t, mode="idle"):
         c = self.canvas
         bars = 14
         gap = max(2, w // 55)
@@ -840,6 +1069,7 @@ class Congress40C3Renderer:
         seg_h = max(3, bar_area_h // 11)
         seg_gap = max(2, seg_h // 2)
         base_y = y + bar_area_h
+        rickroll = mode == "rickroll"
 
         for i in range(bars):
             if rickroll:
@@ -859,56 +1089,74 @@ class Congress40C3Renderer:
             dot = "!" if int(t * RICKROLL_BPS * 2) % 2 == 0 else "*"
             fs = max(1, min(w // 150, 2))
             c.draw_text(f"{dot} YOU GOT RICKROLLED {dot}", x + w // 2, y + h - 9 * fs, fs, AMBER)
+        elif mode == "offhook":
+            dot = "*" if int(t * 3.0) % 2 == 0 else "+"
+            fs = max(1, min(w // 150, 2))
+            c.draw_text(f"{dot} DIAL 0 - 9 NOW {dot}", x + w // 2, y + h - 9 * fs, fs, GREEN)
         else:
             dot = "*" if int(t * 2.5) % 2 == 0 else " "
             fs = max(1, w // 125)
             c.draw_text(f"{dot} LUXERIA - 40C3 {dot}", x + w // 2, y + h - 9 * fs, fs, TEAL)
 
-    def render(self, t, rickroll=False):
+    def render(self, t, mode="idle"):
         c = self.canvas
         w, h = self.w, self.h
-        c.buf[:] = self.bg_rickroll if rickroll else self.bg_idle
+        rickroll = mode == "rickroll"
+        offhook = mode == "offhook"
+
+        if rickroll:
+            c.buf[:] = self.bg_rickroll
+        elif offhook:
+            c.buf[:] = self.bg_offhook
+        else:
+            c.buf[:] = self.bg_idle
 
         m = self.margin
         perim = 2 * ((w - m * 2) + (h - m * 2))
-        runners = [HOT_PINK, AMBER, TEAL, GREEN, ORANGE, LAVENDER] if rickroll else [GREEN, TEAL, HOT_PINK, AMBER]
+        if rickroll:
+            runners = [HOT_PINK, AMBER, TEAL, GREEN, ORANGE, LAVENDER]
+        elif offhook:
+            runners = [TEAL, GREEN, AMBER, TEAL, GREEN, NEUTRAL]
+        else:
+            runners = [GREEN, TEAL, HOT_PINK, AMBER]
         r_sz = max(4, min(w, h) // (38 if rickroll else 45))
-        r_speed = 340.0 if rickroll else 180.0
+        r_speed = 340.0 if rickroll else (240.0 if offhook else 180.0)
         for idx, col in enumerate(runners):
             rx, ry = self._point_on_frame(t * r_speed + (idx / len(runners)) * perim)
             c.fill_rect(rx - r_sz, ry - r_sz, r_sz * 2, r_sz * 2, col)
 
         pad = max(14, min(w, h) // 13)
-        strip_speed = 9.0 if rickroll else 4.5
+        strip_speed = 9.0 if rickroll else (6.0 if offhook else 4.5)
         if self.portrait:
             inner_w = w - pad * 2
             self._draw_40c3_logo(pad, int(h * 0.068), inner_w, int(h * 0.11), t, party=rickroll)
             self._draw_color_strip(pad + 4, int(h * 0.232), inner_w - 8, max(5, h // 95), t, speed=strip_speed)
 
             if rickroll:
-                card_y = int(h * 0.265)
-                card_h = int(h * 0.462)
-                self._draw_rickroll_card(pad - 2, card_y, inner_w + 4, card_h, t)
+                self._draw_rickroll_card(pad - 2, int(h * 0.265), inner_w + 4, int(h * 0.462), t)
+            elif offhook:
+                self._draw_offhook_card(pad - 2, int(h * 0.265), inner_w + 4, int(h * 0.462), t)
             else:
-                card_y = int(h * 0.27)
-                card_h = int(h * 0.45)
-                self._draw_callout_card(pad - 2, card_y, inner_w + 4, card_h, t)
+                self._draw_callout_card(pad - 2, int(h * 0.27), inner_w + 4, int(h * 0.45), t)
 
             self._draw_color_strip(pad + 4, int(h * 0.745), inner_w - 8, max(5, h // 105), -t, speed=strip_speed)
-            self._draw_bottom_bars(pad, int(h * 0.785), inner_w, int(h * 0.175), t, rickroll=rickroll)
+            self._draw_bottom_bars(pad, int(h * 0.785), inner_w, int(h * 0.175), t, mode=mode)
         else:
             left_w = int(w * 0.34)
             self._draw_40c3_logo(pad, int(h * 0.14), left_w - pad, int(h * 0.44), t, party=rickroll)
             self._draw_color_strip(pad + 4, int(h * 0.80), left_w - pad - 8, max(5, h // 32), t, speed=strip_speed)
             if rickroll:
                 self._draw_rickroll_card(left_w + 10, pad + 6, w - left_w - pad - 16, h - (pad + 6) * 2, t)
+            elif offhook:
+                self._draw_offhook_card(left_w + 10, pad + 6, w - left_w - pad - 16, h - (pad + 6) * 2, t)
             else:
                 self._draw_callout_card(left_w + 10, pad + 6, w - left_w - pad - 16, h - (pad + 6) * 2, t)
 
-        beam_col = HOT_PINK if rickroll else GREEN
+        beam_bg = BG_RICK if rickroll else (BG_DIAL if offhook else BG_DARK)
+        beam_col = HOT_PINK if rickroll else (TEAL if offhook else GREEN)
         beam_y = int((t * (200.0 if rickroll else 120.0)) % (h + 40)) - 20
         if 0 <= beam_y < h:
-            c.fill_rect(m, beam_y, w - m * 2, max(1, h // 320), blend(BG_RICK if rickroll else BG_DARK, beam_col, 0.28))
+            c.fill_rect(m, beam_y, w - m * 2, max(1, h // 320), blend(beam_bg, beam_col, 0.28))
 
         return c.buf
 
@@ -1004,6 +1252,7 @@ def main():
     ap.add_argument("--rotate", type=int, default=0, choices=[0, 90, 180, 270], help="Rotate image clockwise")
     ap.add_argument("--fps", type=float, default=15.0, help="Target FPS (default: 15)")
     ap.add_argument("--fast", action="store_true", help="Faster blinking rhythm")
+    ap.add_argument("--offhook", action="store_true", help="Force off-hook dial screen (for testing)")
     ap.add_argument("--rickroll", action="store_true", help="Force YOU GOT RICKROLLED screen (for testing)")
     ap.add_argument("--api-url", default="http://127.0.0.1:8080/", help="Local intercom status URL")
     ap.add_argument("--api-token", default="", help="Intercom guest/admin token")
@@ -1016,9 +1265,10 @@ def main():
     if args.test_ppm:
         tw, th = (int(v) for v in args.test_size.lower().split("x"))
         rend = Congress40C3Renderer(tw, th, bpp=32, r_off=16, g_off=8, b_off=0, fast_blink=args.fast)
-        buf = rend.render(args.test_time, rickroll=args.rickroll)
+        mode = "rickroll" if args.rickroll else ("offhook" if args.offhook else "idle")
+        buf = rend.render(args.test_time, mode=mode)
         write_ppm(args.test_ppm, buf, tw, th)
-        print(f"Wrote preview {tw}x{th} to {args.test_ppm}")
+        print(f"Wrote preview {tw}x{th} ({mode}) to {args.test_ppm}")
         return
 
     fd, xres, yres, bpp, stride, r_off, g_off, b_off = query_fb_info(args.fb)
@@ -1030,7 +1280,7 @@ def main():
     rw, rh = (yres, xres) if (qt % 2 == 1) else (xres, yres)
     rend = Congress40C3Renderer(rw, rh, bpp=bpp, r_off=r_off, g_off=g_off, b_off=b_off, fast_blink=args.fast)
 
-    detector = RickrollDetector(
+    detector = IntercomDetector(
         api_url=args.api_url,
         api_token=args.api_token,
         api_token_file=args.api_token_file,
@@ -1050,22 +1300,26 @@ def main():
     set_console_cursor(False)
     frame_interval = 1.0 / max(1.0, args.fps)
     t0 = time.monotonic()
-    was_rickroll = False
-    rick_t0 = 0.0
+    last_mode = "idle"
+    mode_t0 = t0
 
     try:
         while running:
             t_frame = time.monotonic()
-            t = t_frame - t0
-            is_rick = args.rickroll or detector.active
-            if is_rick and not was_rickroll:
-                rick_t0 = t_frame
-                print("Rickroll detected -> showing YOU GOT RICKROLLED", flush=True)
-            elif not is_rick and was_rickroll:
-                print("Rickroll ended -> back to idle screen", flush=True)
-            was_rickroll = is_rick
+            if args.rickroll or detector.rickroll:
+                mode = "rickroll"
+            elif args.offhook or detector.offhook:
+                mode = "offhook"
+            else:
+                mode = "idle"
 
-            buf = rend.render((t_frame - rick_t0) if is_rick else t, rickroll=is_rick)
+            if mode != last_mode:
+                mode_t0 = t_frame
+                print(f"Display mode: {last_mode} -> {mode}", flush=True)
+                last_mode = mode
+
+            t_draw = (t_frame - mode_t0) if mode == "rickroll" else (t_frame - t0)
+            buf = rend.render(t_draw, mode=mode)
             if qt != 0:
                 buf, _, _ = rotate_buffer(buf, rw, rh, Bpp, qt)
 

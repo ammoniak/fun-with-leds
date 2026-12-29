@@ -95,6 +95,16 @@ FACE_SMALL = [[".#####.",
                ".#####."]]
 
 
+def playing_sound(info):
+    """What the speaker's status says is playing: "live", "clip:<name>", "speech", ... or None."""
+    if info.get("talking"):
+        return "live"
+    playing, sound = info.get("playing"), info.get("sound")
+    if playing == "button" and sound:  # the push button; its sound is a clip name or "@fahrplan"
+        return sound if sound.startswith("@") else f"clip:{sound}"
+    return playing or None
+
+
 def is_explosion(sound):
     return bool(sound and EXPLOSION_CLIPS.match(sound))
 
@@ -170,7 +180,7 @@ class SpeakerWatch:
                 if answer.status != 200:
                     raise ValueError(f"HTTP {answer.status}")
                 info = json.loads(body)
-                yield "live" if info.get("talking") else info.get("playing") or None
+                yield playing_sound(info)
         finally:
             connection.close()
 

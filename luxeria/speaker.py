@@ -25,7 +25,7 @@ from luxeria.wlan_cable import WLAN_SECONDS, WlanCableScreen
 
 SPEAKER_ENABLED = True
 SPEAKER_LINK = "https://is.gd/hBf6Xd"  # leads to the speaker's web app, with a guest token at the end
-SPEAKER_POLL = 1.0       # seconds between checks whether something is playing
+SPEAKER_POLL = 0.5       # seconds between checks whether something is playing
 SPEAKER_TIMEOUT = 3.0    # seconds to wait for an answer
 SPEAKER_RETRY = 15.0     # seconds to wait after a failed check, before looking up the token again
 SPEAKER_MIN = 4.0        # show the waves at least this long, so short sounds are noticed too
@@ -244,15 +244,16 @@ class SpeakerWatch:
     def update(self, sound, now):
         """Take note of what is playing at `now`."""
         start, end, last, began = self.shown
-        if sound and sound != self.sound:
+        changed = bool(sound and sound != self.sound)
+        if changed:
             self.since = now
         self.sound = sound
         shortest, longest = show_times(sound or last)
         least = self.since + shortest
         if sound:
             new_end = min(self.since + longest, max(least, now + SPEAKER_HOLD))
-            if now >= end + SPEAKER_FADE and new_end > now:
-                start = now  # they were gone, so blend in again
+            if (now >= end + SPEAKER_FADE and new_end > now) or (changed and is_explosion(sound)):
+                start = now  # blend in freshly (and let explosions immediately cut off any running video)
             self.shown = (start, new_end, sound, self.since)
         else:
             self.shown = (start, min(end, max(least, now)), last, began)

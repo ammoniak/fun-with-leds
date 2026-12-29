@@ -2,3 +2,4 @@ __pycache__/
 *.pyc
 button/button_secrets.py
 button/*.mpy
+camera_secrets.py

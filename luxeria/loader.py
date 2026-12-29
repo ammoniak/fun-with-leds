@@ -32,6 +32,7 @@ def load_backgrounds(directory):
             print(f"Background {filename} left out: {e!r}", flush=True)
             continue
         module.render.show_text = bool(getattr(module, "SHOW_TEXT", True))
+        module.render.background_name = name
         backgrounds.append(module.render)
         names.append(name)
     if not backgrounds:

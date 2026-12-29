@@ -1,6 +1,7 @@
 """Sound waves on the displays while the loudspeaker behind the QR code is playing something.
 
-They come out of a loudspeaker, or out of a talking face if it is a voice. Explosions get their own animation (explosion.py).
+They come out of a loudspeaker, or out of a talking face if it is a voice. Explosions, the timetable
+("Fahrplan") and the rickroll get their own animations.
 """
 import colorsys
 import http.client
@@ -14,6 +15,7 @@ import urllib.request
 
 from luxeria.explosion import EXPLOSION_SECONDS, ExplosionScreen
 from luxeria.gfx import scatter
+from luxeria.timetable import TimetableScreen
 
 SPEAKER_ENABLED = True
 SPEAKER_POLL = 1.0       # seconds between checks whether something is playing
@@ -29,6 +31,10 @@ WAVE_LENGTH = 9.0        # pixels from one wave to the next
 VOICES = ("live", "message", "speech")  # shown as a face: live speech, voice messages, typed announcements
 # Clips with one of these in their name get the explosion.
 EXPLOSION_CLIPS = re.compile("^clip:.*(explo|bomb|boom|nuk|atom|deton|blast)", re.IGNORECASE)
+TIMETABLE_SOUNDS = re.compile("fahrplan|^vortrag$", re.IGNORECASE)  # vortrag: announcements of talks
+# Clips that show one of the backgrounds: name of the background -> clips
+BACKGROUND_CLIPS = {"rickroll": re.compile("^clip:.*rick.?roll", re.IGNORECASE)}
+LONG_SOUND_MAX = 120.0   # these and the timetable are shown until the sound ends, but at most this long
 WAVE_LIVE = (255, 30, 20)  # color while someone speaks live; other sounds get rainbow waves
 
 ICON = ["......##...",
@@ -91,6 +97,24 @@ FACE_SMALL = [[".#####.",
 
 def is_explosion(sound):
     return bool(sound and EXPLOSION_CLIPS.match(sound))
+
+
+def is_timetable(sound):
+    return bool(sound and TIMETABLE_SOUNDS.search(sound))
+
+
+def background_for(sound):
+    """Name of the background to show with this sound, None for most."""
+    return next((name for name, clips in BACKGROUND_CLIPS.items() if sound and clips.match(sound)), None)
+
+
+def show_times(sound):
+    """Shortest and longest time to show the animation for this sound."""
+    if is_explosion(sound):  # always runs once from start to end, however long the sound is
+        return EXPLOSION_SECONDS, EXPLOSION_SECONDS
+    if is_timetable(sound) or background_for(sound):
+        return SPEAKER_MIN, LONG_SOUND_MAX
+    return SPEAKER_MIN, SPEAKER_MAX
 
 
 class SpeakerWatch:
@@ -156,8 +180,7 @@ class SpeakerWatch:
         if sound and sound != self.sound:
             self.since = now
         self.sound = sound
-        # The explosion always runs once from start to end, however long the sound is.
-        shortest, longest = (EXPLOSION_SECONDS,) * 2 if is_explosion(sound or last) else (SPEAKER_MIN, SPEAKER_MAX)
+        shortest, longest = show_times(sound or last)
         least = self.since + shortest
         if sound:
             new_end = min(self.since + longest, max(least, now + SPEAKER_HOLD))
@@ -184,6 +207,7 @@ class SpeakerScreen:
         middle = (rows - 1) / 2
 
         self.explosion = ExplosionScreen(rows, cols, ring)
+        self.timetable = TimetableScreen(rows, cols, ring)
 
         def pixels(shape):
             return [((rows - len(shape)) // 2 + y, (center - width // 2 + x) % cols)
@@ -203,6 +227,8 @@ class SpeakerScreen:
     def render(self, t, sound, began):
         if is_explosion(sound):
             return self.explosion.render(max(0.0, t - began))
+        if is_timetable(sound):
+            return self.timetable.render(t, max(0.0, t - began))
         colors = []
         for step in range(self.far + 1):
             distance = step / 2

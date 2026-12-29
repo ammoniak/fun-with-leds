@@ -33,7 +33,10 @@ VOICES = ("live", "message", "speech")  # shown as a face: live speech, voice me
 EXPLOSION_CLIPS = re.compile("^clip:.*(explo|bomb|boom|nuk|atom|deton|blast)", re.IGNORECASE)
 TIMETABLE_SOUNDS = re.compile("fahrplan|^vortrag$", re.IGNORECASE)  # vortrag: announcements of talks
 # Clips that show one of the backgrounds: name of the background -> clips
-BACKGROUND_CLIPS = {"rickroll": re.compile("^clip:.*rick.?roll", re.IGNORECASE)}
+BACKGROUND_CLIPS = {
+    "rickroll": re.compile("^clip:.*rick.?roll", re.IGNORECASE),
+    "pippi_langstrumpf": re.compile("^clip:.*pip+i.?langstrumpf", re.IGNORECASE),
+}
 LONG_SOUND_MAX = 120.0   # these and the timetable are shown until the sound ends, but at most this long
 WAVE_LIVE = (255, 30, 20)  # color while someone speaks live; other sounds get rainbow waves
 

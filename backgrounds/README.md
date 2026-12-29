@@ -24,6 +24,9 @@ def render(d, t, levels, into):
 Return `d.rows` rows of `d.cols` pixels, each an `(r, g, b)` tuple of ints from 0 to 255.
 Helpers such as `mix`, `scatter` and `PERLIN` are in `luxeria/gfx.py`.
 
+To see it without a display, run `python preview.py <name>` in the main directory (needs
+`pip install pillow`). It writes a GIF of both displays; `--sound <clip>` shows the animation for a clip.
+
 Set `SHOW_TEXT = False` in the file to show the background without the scrolling text
 (as `40_transalpin.py` does).
 

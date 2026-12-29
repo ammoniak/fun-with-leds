@@ -34,6 +34,16 @@ dependencies. Settings (displays, text, speeds, interval) are at the top of the 
 python3 luxeria_display.py
 ```
 
+## Preview
+
+See an animation as a GIF, without any display (needs `pip install pillow`):
+
+```sh
+python preview.py                    # list the backgrounds
+python preview.py unicorn            # -> preview_unicorn.gif
+python preview.py --sound Explosion  # what shows while that clip plays
+```
+
 ## Deploy (leds.canihaz.cloud)
 
 Push to `main`. The VM checks GitHub every 15 seconds (`fun-with-leds-update.timer`), and on new

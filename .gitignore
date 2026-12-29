@@ -3,3 +3,4 @@ __pycache__/
 button/button_secrets.py
 button/*.mpy
 camera_secrets.py
+preview_*.gif

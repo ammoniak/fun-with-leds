@@ -5,10 +5,11 @@ import math
 
 from luxeria.gfx import PERLIN, mix, scatter
 
-BLAST_SECONDS = 5.4       # length of the mushroom cloud explosion
-ERROR_FADE = 0.4          # smooth transition from blast into the error screen
-ERROR_SECONDS = 5.2       # how long the 500 Internal Server Error stays up
-EXPLOSION_SECONDS = BLAST_SECONDS + ERROR_FADE + ERROR_SECONDS  # total animation length (11.0 s)
+BLAST_SECONDS = 2.8       # shorter, punchier mushroom cloud before the crash
+BLAST_SPEED = 1.8         # playback speed multiplier for the explosion phase
+ERROR_FADE = 0.25         # snappy transition from blast into the error screen
+ERROR_SECONDS = 4.95      # how long the 500 Internal Server Error stays up
+EXPLOSION_SECONDS = BLAST_SECONDS + ERROR_FADE + ERROR_SECONDS  # total animation length (8.0 s)
 DEBRIS = 26               # pieces thrown out per explosion
 GRAVITY = 20.0            # how fast they come down again
 FLASH_LEVEL = 190         # 0-255; all pixels light up at once, so not full power
@@ -226,12 +227,12 @@ class ExplosionScreen:
     def render(self, into):
         """Frame at `into` seconds after the start."""
         if into < BLAST_SECONDS:
-            return self._render_blast(into)
+            return self._render_blast(into * BLAST_SPEED)
         err_into = into - BLAST_SECONDS
         err_frame = self.render_error(err_into)
         if err_into >= ERROR_FADE:
             return err_frame
-        blast_frame = self._render_blast(into)
+        blast_frame = self._render_blast(into * BLAST_SPEED)
         k = err_into / ERROR_FADE
         k = k * k * (3 - 2 * k)
         return [

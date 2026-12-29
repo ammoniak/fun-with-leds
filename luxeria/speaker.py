@@ -13,6 +13,7 @@ import time
 import urllib.parse
 import urllib.request
 
+from luxeria.doener import DOENER_SECONDS, DoenerScreen
 from luxeria.explosion import EXPLOSION_SECONDS, ExplosionScreen
 from luxeria.gfx import scatter
 from luxeria.luggage import LUGGAGE_SECONDS, LuggageScreen
@@ -39,6 +40,7 @@ EXPLOSION_CLIPS = re.compile("^clip:.*(explo|bomb|boom|nuk|atom|deton|blast)", r
 TIMETABLE_SOUNDS = re.compile("fahrplan|^vortrag$", re.IGNORECASE)  # vortrag: announcements of talks
 UNICORN_CLIPS = re.compile("^clip:.*(fluffy|unicorn|einhorn)", re.IGNORECASE)
 LUGGAGE_CLIPS = re.compile("^clip:.*(gep(ae|ä|a)ck|koffer|luggage)", re.IGNORECASE)
+DOENER_CLIPS = re.compile("^clip:.*(d(oe|ö|o)ner|alem|kebab|kebap|allem)", re.IGNORECASE)
 STAFF_CLIPS = re.compile("^clip:.*(personal|mangel|staff|lokf(ue|ü|u)hrer)", re.IGNORECASE)
 WLAN_CLIPS = re.compile("^clip:.*(wlan|wi-?fi)", re.IGNORECASE)
 # Clips that show one of the backgrounds: name of the background -> clips
@@ -134,6 +136,10 @@ def is_luggage(sound):
     return bool(sound and LUGGAGE_CLIPS.match(sound))
 
 
+def is_doener(sound):
+    return bool(sound and DOENER_CLIPS.match(sound))
+
+
 def is_staff(sound):
     return bool(sound and STAFF_CLIPS.match(sound))
 
@@ -153,6 +159,8 @@ def show_times(sound):
         return EXPLOSION_SECONDS, EXPLOSION_SECONDS
     if is_luggage(sound):  # to the end of the story
         return LUGGAGE_SECONDS, LONG_SOUND_MAX
+    if is_doener(sound):
+        return DOENER_SECONDS, LONG_SOUND_MAX
     if is_staff(sound):
         return STAFF_SECONDS, LONG_SOUND_MAX
     if is_wlan(sound):
@@ -255,6 +263,7 @@ class SpeakerScreen:
         self.timetable = TimetableScreen(rows, cols, ring)
         self.unicorns = UnicornScreen(rows, cols, ring)
         self.luggage = LuggageScreen(rows, cols, ring)
+        self.doener = DoenerScreen(rows, cols, ring)
         self.staff = StaffScreen(rows, cols, ring)
         self.wlan_cable = WlanCableScreen(rows, cols, ring)
 
@@ -280,6 +289,8 @@ class SpeakerScreen:
             return self.timetable.render(t, max(0.0, t - began))
         if is_luggage(sound):
             return self.luggage.render(max(0.0, t - began))
+        if is_doener(sound):
+            return self.doener.render(max(0.0, t - began))
         if is_staff(sound):
             return self.staff.render(max(0.0, t - began))
         if is_wlan(sound):

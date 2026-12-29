@@ -1,2 +1,4 @@
 # Files that run on the Linux VM must keep LF line endings.
 * text=auto eol=lf
+
+backgrounds/*.rgb binary

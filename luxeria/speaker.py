@@ -19,6 +19,7 @@ from luxeria.gfx import scatter
 from luxeria.luggage import LUGGAGE_SECONDS, LuggageScreen
 from luxeria.staff import STAFF_SECONDS, StaffScreen
 from luxeria.timetable import TimetableScreen
+from luxeria.umparken import UMPARKEN_SECONDS, UmparkenScreen
 from luxeria.unicorns import UnicornScreen
 from luxeria.winxp import WINXP_SECONDS, WinXpScreen
 from luxeria.wlan_cable import WLAN_SECONDS, WlanCableScreen
@@ -45,6 +46,7 @@ DOENER_CLIPS = re.compile("^clip:.*(d(oe|ö|o)ner|alem|kebab|kebap|allem)", re.I
 STAFF_CLIPS = re.compile("^clip:.*(personal|mangel|staff|lokf(ue|ü|u)hrer)", re.IGNORECASE)
 WINXP_CLIPS = re.compile("^clip:.*(windows|win.?xp|xp.?err|bsod|boot.?fehler)", re.IGNORECASE)
 WLAN_CLIPS = re.compile("^clip:.*(wlan|wi-?fi)", re.IGNORECASE)
+UMPARKEN_CLIPS = re.compile("^clip:.*(umpark|schieben)", re.IGNORECASE)
 # Clips that show one of the backgrounds: name of the background -> clips
 BACKGROUND_CLIPS = {
     "rickroll": re.compile("^clip:.*rick.?roll", re.IGNORECASE),
@@ -160,6 +162,10 @@ def is_wlan(sound):
     return bool(sound and WLAN_CLIPS.match(sound))
 
 
+def is_umparken(sound):
+    return bool(sound and UMPARKEN_CLIPS.match(sound))
+
+
 def background_for(sound):
     """Name of the background to show with this sound, None for most."""
     return next((name for name, clips in BACKGROUND_CLIPS.items() if sound and clips.match(sound)), None)
@@ -179,6 +185,8 @@ def show_times(sound):
         return WINXP_SECONDS, LONG_SOUND_MAX
     if is_wlan(sound):
         return WLAN_SECONDS, LONG_SOUND_MAX
+    if is_umparken(sound):
+        return UMPARKEN_SECONDS, LONG_SOUND_MAX
     if is_timetable(sound) or is_unicorns(sound) or background_for(sound):
         return SPEAKER_MIN, LONG_SOUND_MAX
     return SPEAKER_MIN, SPEAKER_MAX
@@ -282,6 +290,7 @@ class SpeakerScreen:
         self.staff = StaffScreen(rows, cols, ring)
         self.winxp = WinXpScreen(rows, cols, ring)
         self.wlan_cable = WlanCableScreen(rows, cols, ring)
+        self.umparken = UmparkenScreen(rows, cols, ring)
 
         def pixels(shape):
             return [((rows - len(shape)) // 2 + y, (center - width // 2 + x) % cols)
@@ -313,6 +322,8 @@ class SpeakerScreen:
             return self.winxp.render(max(0.0, t - began))
         if is_wlan(sound):
             return self.wlan_cable.render(max(0.0, t - began))
+        if is_umparken(sound):
+            return self.umparken.render(max(0.0, t - began))
         if is_unicorns(sound):
             return self.unicorns.render(max(0.0, t - began))
         colors = []

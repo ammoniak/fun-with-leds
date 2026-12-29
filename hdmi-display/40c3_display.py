@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 40C3 ("Model Citizens") HDMI Framebuffer Display for Raspberry Pi OS Lite (/dev/fb0).
-Shows blinking "TAKE OFF PHONE FOR ANIMATION" in 40C3 style with small "* TEL: 5891 - 40C3 *" footer.
+Shows blinking "TAKE OFF PHONE FOR ANIMATION" in 40C3 style.
 """
 
 import argparse
@@ -472,7 +472,7 @@ class Congress40C3Renderer:
 
         dot = "*" if int(t * 2.5) % 2 == 0 else " "
         fs = max(1, w // 125)
-        c.draw_text(f"{dot} TEL: 5891 - 40C3 {dot}", x + w // 2, y + h - 9 * fs, fs, AMBER)
+        c.draw_text(f"{dot} LUXERIA - 40C3 {dot}", x + w // 2, y + h - 9 * fs, fs, TEAL)
 
     def render(self, t):
         c = self.canvas

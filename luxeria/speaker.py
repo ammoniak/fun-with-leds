@@ -60,7 +60,6 @@ BACKGROUND_CLIPS = {
     "fahrstuhl": re.compile("^clip:.*fahrstuhl", re.IGNORECASE),
     "oiia": re.compile("^clip:.*oiia", re.IGNORECASE),
     "we_are_number_one": re.compile(r"^clip:.*number.?(one|1(?!\d))", re.IGNORECASE),
-    "white_flag": re.compile("^clip:.*white.?flag", re.IGNORECASE),
 }
 LONG_SOUND_MAX = 120.0   # these and the timetable are shown until the sound ends, but at most this long
 WAVE_LIVE = (255, 30, 20)  # color while someone speaks live; other sounds get rainbow waves
@@ -190,8 +189,6 @@ def show_times(sound):
         return WLAN_SECONDS, LONG_SOUND_MAX
     if is_umparken(sound):
         return UMPARKEN_SECONDS, LONG_SOUND_MAX
-    if background_for(sound) == "white_flag":  # the whole song, 3:03
-        return SPEAKER_MIN, 230.0
     if is_timetable(sound) or is_unicorns(sound) or background_for(sound):
         return SPEAKER_MIN, LONG_SOUND_MAX
     return SPEAKER_MIN, SPEAKER_MAX

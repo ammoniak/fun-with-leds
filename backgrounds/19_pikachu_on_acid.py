@@ -130,6 +130,11 @@ def title(d, t, into):
     return frame
 
 
+def ready():
+    """Never in the normal rotation: only shown while its clip plays, see BACKGROUND_CLIPS in speaker.py."""
+    return False
+
+
 def render(d, t, levels, into):
     if (d.rows, d.cols) == (VIDEO_ROWS, VIDEO_COLS):
         return video(into)

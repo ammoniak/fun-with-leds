@@ -60,6 +60,7 @@ BACKGROUND_CLIPS = {
     "fahrstuhl": re.compile("^clip:.*fahrstuhl", re.IGNORECASE),
     "oiia": re.compile("^clip:.*oiia", re.IGNORECASE),
     "we_are_number_one": re.compile(r"^clip:.*number.?(one|1(?!\d))", re.IGNORECASE),
+    "pikachu_on_acid": re.compile("^clip:.*pikachu.?on.?acid", re.IGNORECASE),
 }
 LONG_SOUND_MAX = 120.0   # these and the timetable are shown until the sound ends, but at most this long
 WAVE_LIVE = (255, 30, 20)  # color while someone speaks live; other sounds get rainbow waves

@@ -10,13 +10,13 @@ Drives the vertical `400×1280` HDMI bar display (`LC0784-01`) attached to the `
 
 Push changes in `hdmi-display/` to `main`. The Pi runs `hdmi-display/run_and_watch.sh`, which checks GitHub every **15 seconds**, resets `~/fun-with-leds` to `origin/main`, syntax-checks `40c3_display.py`, and restarts the HDMI display automatically (without touching the `intercom` service or needing root/reboot).
 
-## One-time Setup on the Pi
+## One-time Setup & Reboot Autostart on the Pi
 
-The user only needs membership in `video` (and optionally `tty` to hide the console cursor):
+The user only needs membership in `video` (and optionally `tty` to hide the console cursor). Running `install_autostart.sh` starts the watcher immediately and registers an `@reboot` + 1-minute `flock` watchdog in the user's `crontab` so the display recovers automatically after any reboot or power cut:
 
 ```sh
 git clone https://github.com/ammoniak/fun-with-leds.git ~/fun-with-leds
-nohup ~/fun-with-leds/hdmi-display/run_and_watch.sh >/tmp/hdmi-display.log 2>&1 </dev/null &
+~/fun-with-leds/hdmi-display/install_autostart.sh
 ```
 
 ## Preview Locally (without `/dev/fb0`)

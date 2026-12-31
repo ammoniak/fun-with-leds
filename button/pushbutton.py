@@ -447,14 +447,13 @@ def pulse_color(r, g, b, times=3, period_ms=280):
 
 
 def resolve_host():
-    """Look up the server's address again, in case it has changed."""
+    """Look up the server's address; keeps the last one (at first FALLBACK_IP) if that fails."""
     global cached_addr
     try:
         cached_addr = socket.getaddrinfo(HOST, PORT)[0][-1]
         print("DNS cached:", cached_addr[0])
     except Exception as dns_err:
-        print("DNS fallback:", dns_err)
-        cached_addr = (FALLBACK_IP, PORT)
+        print("DNS failed, still using", cached_addr[0], dns_err)
 
 
 def set_wifi_pm(high_perf=False):
@@ -516,13 +515,14 @@ def poll_keepalive_reply():
 
 
 def wifi_tick(rejoin=False):
-    """Keep the Wi-Fi joined without ever blocking; returns whether it is connected."""
+    """Keep the Wi-Fi joined; returns whether it is connected. Blocks only for the DNS lookup after joining."""
     global join_started, join_index
     if wlan.isconnected() and not rejoin:
         if join_started is not None:
             print("Wi-Fi connected after", time.ticks_diff(time.ticks_ms(), join_started), "ms:", wlan.ifconfig()[0])
             join_started = None
             set_wifi_pm(high_perf=False)
+            resolve_host()  # may take a moment, but then the first press already goes to the right address
         return True
     now = time.ticks_ms()
     if rejoin or join_started is None or time.ticks_diff(now, join_started) > WIFI_NETWORKS[join_index][2]:
@@ -584,7 +584,8 @@ def send_once(req_bytes, on_sent=None, while_waiting=None):
             for _ in range(20):
                 data += sock.read(512) or b""
                 time.sleep_ms(10)
-        return code, data.decode()
+        # Not decode(): the last read may end in the middle of an umlaut.
+        return code, "".join(chr(b) if b < 128 else "?" for b in data)
     except Exception as err:
         print("Request failed:", repr(err))
         return None, str(err)

@@ -27,6 +27,7 @@ from button_secrets import BUTTON_TOKEN  # not in git, see button_secrets.exampl
 
 
 # --- Configuration ---
+# Change for every event: the Wi-Fi networks and the address of the speaker.
 WIFI_NETWORKS = (
     # name, password, how long to try before moving on (ms); in a crowded band a scan often misses it
     ("40C3-legacy", None, 60000),
@@ -75,10 +76,10 @@ REQ_LONG = _build_req(LONG_ENDPOINT)
 # Cached resolved (ip, port) so button press skips DNS lookup latency
 cached_addr = (FALLBACK_IP, PORT)
 
-# Minimal 47-byte DNS query for 2-way Wi-Fi keep-alive (never touches the horn server)
+# Minimal DNS query for 2-way Wi-Fi keep-alive (never touches the horn server)
 _DNS_QUERY_BODY = (
     b"\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00"
-    b"\x0ac3dingdong\x0dkrokodilbirne\x04work\x00\x00\x01\x00\x01"
+    + b"".join(bytes((len(part),)) + part.encode() for part in HOST.split(".")) + b"\x00\x00\x01\x00\x01"
 )
 
 # Reusable non-blocking UDP socket for 2-way Wi-Fi keep-alive
@@ -466,7 +467,7 @@ def set_wifi_pm(high_perf=False):
 
 
 def send_keepalive_probe():
-    """Send one tiny 47-byte 2-way UDP DNS probe (minimal airtime, zero horn traffic)."""
+    """Send one tiny 2-way UDP DNS probe (minimal airtime, zero horn traffic)."""
     global ka_waiting, ka_deadline, ka_txid
     if not wlan.isconnected():
         ka_waiting = False

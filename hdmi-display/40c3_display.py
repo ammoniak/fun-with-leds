@@ -72,7 +72,7 @@ THEME_RULES = [
     ("umparken",  re.compile(r"(umpark|schieben)", re.IGNORECASE)),
     ("timetable", re.compile(r"(^@?fahrplan$|^@?vortrag$)", re.IGNORECASE)),
     ("live",      re.compile(r"(^@?live$|^@?speech$|^@?message$|^@?chime$)", re.IGNORECASE)),
-    ("train",     re.compile(r"(sbb|bls|ysebahn|transalpi|zueg|betriebsschluss|personal|mangel|ansage|mind.?the.?gap|^d_h1|^g_bls)", re.IGNORECASE)),
+    ("train",     re.compile(r"(zug|train|sbb|bls|ysebahn|transalpi|zueg|betriebsschluss|personal|mangel|ansage|mind.?the.?gap|^d_h1|^g_bls)", re.IGNORECASE)),
 ]
 
 # Pixel-art dancing Rick Astley (15x17, two poses; mirrored on beats 3 & 4)
@@ -671,7 +671,6 @@ class IntercomDetector:
                 self._anim_since = now_mono
                 # If a different clip replaced the dialed clip (e.g. pushbutton), clear old dial badge
                 if self._dial_sound and active_sound != self._dial_sound:
-                    # Wait: if keys maps exactly one digit to active_sound and calling is True, keep/infer only from dialed
                     self._dial_digit = ""
                     self._dial_sound = ""
             self._anim_until = min(
@@ -1299,15 +1298,85 @@ class Congress40C3Renderer:
             c.fill_circle(cx0 + cw - px * 3, cy0 + ch, int(px * 1.8), NEUTRAL)
 
         elif theme == "train":
-            # Swiss red/white express locomotive gliding on tracks
-            c.fill_rect(cx - px * 13, cy + px * 5, px * 26, max(2, px // 2), PERIWINKLE)
-            tx = cx - px * 9 + int(math.sin(t * 2.5) * px * 2.5)
-            ty = cy - px * 2
-            c.fill_rect(tx, ty, px * 18, px * 6, RED_ALERT)
-            c.fill_rect(tx, ty + px * 4, px * 18, px, WHITE)
-            for wi in range(4):
-                c.fill_rect(tx + px * (2 + wi * 4), ty + px, px * 2 + 2, px * 2, TEAL)
-            c.fill_rect(tx + px * 17, ty + px * 2, px * 2, px * 2, AMBER)
+            # Gleis & Bahnsteig-Hintergrund
+            rail_y = cy + px * 2
+            plat_y = cy + px * 5
+            c.fill_rect(cx - px * 15, rail_y, px * 30, max(2, px // 2), PERIWINKLE)
+            c.fill_rect(cx - px * 15, plat_y, px * 30, max(2, px // 2), AMBER)
+
+            # Zug-Durchfahrt von links nach rechts
+            speed = 24.0
+            train_len = px * 26
+            cycle = px * 75
+            head_x = cx - px * 20 + int((t * speed * px * 0.25) % cycle)
+            tail_x = head_x - train_len
+            tx0 = max(cx - px * 15, tail_x)
+            tx1 = min(cx + px * 15, head_x)
+            if tx1 > tx0:
+                ty = rail_y - px * 6
+                c.fill_rect(tx0, ty, tx1 - tx0, px * 6, RED_ALERT)
+                c.fill_rect(tx0, ty + px * 4, tx1 - tx0, px, WHITE)
+                for wx in range(tail_x + px * 2, head_x - px * 3, px * 5):
+                    if cx - px * 15 <= wx <= cx + px * 13:
+                        c.fill_rect(wx, ty + px, px * 3, px * 2, AMBER)
+                if cx - px * 15 <= head_x - px * 2 <= cx + px * 14:
+                    c.fill_rect(head_x - px * 2, ty + px * 2, px * 2, px * 2, WHITE)
+
+            # Mensch auf dem Bahnsteig (links)
+            mx = cx - px * 8
+            my = plat_y - px
+            # Nachsog erst wenn Zugende (tail_x) am Menschen vorbei ist
+            blow = max(0.0, (tail_x - (mx - px * 2)) / max(1.0, float(px)))
+            hat_gone = blow > 0.0
+            scarf_gone = blow > 2.0
+            coat_gone = blow > 4.5
+            pants_gone = blow > 7.0
+
+            SKIN = (245, 200, 165)
+            COAT_COL = TEAL
+            UNDERWEAR = WHITE
+
+            # Beine / Hose / Unterhose
+            leg_col = UNDERWEAR if pants_gone else (35, 40, 65)
+            c.fill_rect(mx, my - px * 2, px, px * 2, SKIN if pants_gone else leg_col)
+            c.fill_rect(mx + px * 2, my - px * 2, px, px * 2, SKIN if pants_gone else leg_col)
+            if pants_gone:
+                c.fill_rect(mx, my - px * 3, px * 3, px, UNDERWEAR)
+
+            # Torso (Mantel oder Haut)
+            c.fill_rect(mx, my - px * 6, px * 3, px * 3, SKIN if coat_gone else COAT_COL)
+
+            # Kopf & Haare
+            c.fill_rect(mx, my - px * 8, px * 2, px * 2, SKIN)
+            c.fill_rect(mx, my - px * 9, px * 2, px, (90, 55, 30))
+
+            # Hut
+            if not hat_gone:
+                c.fill_rect(mx - px, my - px * 10, px * 4, px, (35, 35, 45))
+                c.fill_rect(mx, my - px * 11, px * 2, px, RED_ALERT)
+            else:
+                hx = int(mx + blow * px * 1.4)
+                hy = int(my - px * 11 - abs(math.sin(blow * 0.4)) * px * 2)
+                if hx < cx + px * 14:
+                    c.fill_rect(hx, hy, px * 3, px, (35, 35, 45))
+
+            # Schal
+            if not scarf_gone:
+                c.fill_rect(mx, my - px * 6, px * 2, px, HOT_PINK)
+            else:
+                sx = int(mx + (blow - 2.0) * px * 1.3)
+                if sx < cx + px * 14:
+                    c.fill_rect(sx, my - px * 6, px * 3, px, HOT_PINK)
+
+            # Wegfliegender Mantel & Hose
+            if coat_gone:
+                cx_c = int(mx + (blow - 4.5) * px * 1.2)
+                if cx_c < cx + px * 14:
+                    c.fill_rect(cx_c, my - px * 5, px * 3, px * 2, COAT_COL)
+            if pants_gone:
+                px_c = int(mx + (blow - 7.0) * px * 1.1)
+                if px_c < cx + px * 14:
+                    c.fill_rect(px_c, my - px * 2, px * 2, px * 2, (35, 40, 65))
 
         elif theme == "timetable":
             # Station clock with sweeping hands

@@ -9,7 +9,10 @@ The backgrounds are the files in backgrounds/, shown in the order of their file 
 (see backgrounds/README.md). The rest is in the luxeria package: font.py (pixel font),
 gfx.py (helpers for the animations), speaker.py
 (sound waves while the loudspeaker plays) and loader.py (reads the backgrounds).
+
+For local development, --host 127.0.0.1 sends everything to emulator.py instead of the displays.
 """
+import argparse
 import math
 import os
 import socket
@@ -238,18 +241,40 @@ def send_frame(sock, d, frame):
     sock.sendto(data, d.addr)
 
 
+def parse_args():
+    parser = argparse.ArgumentParser(description='Stream "Luxeria" animations to the LED displays over UDP.')
+    parser.add_argument("--host", help="send all frames here instead of to the displays, "
+                                       "e.g. 127.0.0.1 for emulator.py")
+    parser.add_argument("--background", help="show only this one, named as in the list printed at start")
+    parser.add_argument("--sound", help="act as if this clip (or live, message, @fahrplan) plays, over and over")
+    args = parser.parse_args()
+    if (args.background or args.sound) and not args.host:
+        parser.error("--background and --sound are for testing, so they need --host")
+    if args.background and args.background not in [b.background_name for b in BACKGROUNDS]:
+        parser.error(f"there is no background {args.background!r}, or it could not be loaded (see above)")
+    return args
+
+
 def main():
-    displays = [Display(**cfg) for cfg in DISPLAYS]
+    args = parse_args()
+    displays = [Display(**{**cfg, "host": args.host or cfg["host"]}) for cfg in DISPLAYS]
+    if args.background:
+        BACKGROUNDS[:] = [b for b in BACKGROUNDS if b.background_name == args.background]
+    test_sound = args.sound and speaker.sound_named(args.sound)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     # Frames sit on a fixed 1/MAX_FPS grid of wall-clock time, so animations step evenly
     # and all displays (and restarts) share the same schedule.
     frame_no = math.ceil((time.time() - EPOCH) * MAX_FPS)
-    if speaker.SPEAKER_ENABLED:
+    if speaker.SPEAKER_ENABLED and not args.background and not test_sound:
         SPEAKER.start()
     last_error = {}  # display name -> time of the last logged send error
     try:
         while True:
             t = frame_no / MAX_FPS  # shared by all displays, so they switch backgrounds together
+            if test_sound and t >= SPEAKER.shown[1]:  # start it (again)
+                shortest, longest = speaker.show_times(test_sound)
+                # Stories repeat when they are over, everything else runs as long as it may.
+                SPEAKER.shown = t, t + (shortest if shortest > speaker.SPEAKER_MIN else longest), test_sound, t
             for d in displays:
                 try:
                     send_frame(sock, d, render(d, t))

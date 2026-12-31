@@ -21,6 +21,7 @@ dependencies. Settings (displays, text, speeds, interval) are at the top of the 
 | Path | Contents |
 |---|---|
 | `luxeria_display.py` | settings, text, schedule and the loop that sends the frames; this is what you start |
+| `emulator.py`, `emulator.html` | both displays in the browser, for local development |
 | `backgrounds/` | one file per background, shown in the order of their file names; see `backgrounds/README.md` for adding one |
 | `luxeria/font.py` | pixel font |
 | `luxeria/gfx.py` | helpers for the backgrounds (Perlin noise, color mixing) |
@@ -34,7 +35,25 @@ dependencies. Settings (displays, text, speeds, interval) are at the top of the 
 python3 luxeria_display.py
 ```
 
-## Preview
+## Emulator
+
+`emulator.py` stands in for both displays while you work on an animation. It receives the same UDP
+packets and draws them in the browser (plain Python 3, no dependencies):
+
+```sh
+python emulator.py                                             # opens http://127.0.0.1:8054
+python luxeria_display.py --host 127.0.0.1                     # in a second terminal: the whole show
+python luxeria_display.py --host 127.0.0.1 --background unicorn  # only this background
+python luxeria_display.py --host 127.0.0.1 --sound Explosion   # what shows while that clip plays
+```
+
+With `--host` nothing is sent to the real displays. Restart `luxeria_display.py` after changing an
+animation; the emulator can keep running. Drag the round display to turn it.
+
+Any other program can send to it as well: it listens on UDP port 54321 and tells the displays apart by
+the packet size (see the table above). `--listen 0.0.0.0` also accepts frames from other machines.
+
+## Preview as GIF
 
 See an animation as a GIF, without any display (needs `pip install pillow`):
 

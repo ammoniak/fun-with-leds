@@ -133,6 +133,11 @@ def playing_sound(info):
     return playing or None
 
 
+def sound_named(name):
+    """The sound for a name typed by hand: "Explosion" means the clip; "live", "@fahrplan" etc. stay as they are."""
+    return name if name in VOICES or name.startswith(("@", "clip:")) else f"clip:{name}"
+
+
 def is_explosion(sound):
     return bool(sound and EXPLOSION_CLIPS.match(sound))
 

@@ -41,8 +41,7 @@ def main():
 
     name, sound = args.background, args.sound
     if sound:
-        if sound not in speaker.VOICES and not sound.startswith(("@", "clip:")):
-            sound = "clip:" + sound
+        sound = speaker.sound_named(sound)
         name = speaker.background_for(sound)
     background = next((b for b in show.BACKGROUNDS if b.background_name == name), None)
     if background is None and (name or not sound):

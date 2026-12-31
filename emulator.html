@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>LED emulator</title>
+<style>
+  body { margin: 0; min-height: 100vh; background: #0b0b10; color: #8b8b98; font: 14px system-ui, sans-serif;
+         display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; }
+  canvas { display: block; max-width: 96vw; max-height: 45vh; }
+  #round { cursor: grab; touch-action: none; }
+  #round:active { cursor: grabbing; }
+  #status { min-height: 1.4em; padding: 0 16px; text-align: center; }
+</style>
+<canvas id="round" width="960" height="410" aria-label="Round display"></canvas>
+<canvas id="square" width="960" height="500" aria-label="Square display"></canvas>
+<div id="status">Connecting…</div>
+<script>
+const DISPLAYS = /*DISPLAYS*/[];
+const GAP = 0.1;           // dark line between two pixels, as a part of the pixel
+const OFF = 16;            // brightness of the plastic in front of an LED that is off
+const RING_RADIUS = 400;
+const PIXEL_ASPECT = 1.35; // the pixels of the round display are taller than wide
+
+let turn = 0, tilt = 0.06; // of the round display, in radians; a positive tilt looks at it from above
+const shown = {};
+for (const d of DISPLAYS) {
+  const canvas = document.getElementById(d.name);
+  shown[d.name] = { ...d, canvas, ctx: canvas.getContext("2d"), data: new Uint8Array(d.rows * d.cols * 3),
+                    dirty: true, times: [] };
+}
+
+function color(d, x, y, shade = 1) {
+  const i = (y * d.cols + x) * 3;
+  const c = k => Math.round((OFF + d.data[i + k] * (255 - OFF) / 255) * shade);
+  return `rgb(${c(0)},${c(1)},${c(2)})`;
+}
+
+// The light that spills over the edges of the pixels and around the display.
+function glow(ctx, canvas) {
+  ctx.save();
+  ctx.globalCompositeOperation = "lighter";
+  ctx.globalAlpha = 0.35;
+  ctx.filter = "blur(9px)";
+  ctx.drawImage(canvas, 0, 0);
+  ctx.restore();
+}
+
+function drawSquare(d) {
+  const { ctx, canvas } = d, margin = 20;
+  const size = (canvas.width - 2 * margin) / d.cols;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = "#050507";
+  ctx.fillRect(margin - 8, margin - 8, size * d.cols + 16, size * d.rows + 16);
+  for (let y = 0; y < d.rows; y++)
+    for (let x = 0; x < d.cols; x++) {
+      ctx.fillStyle = color(d, x, y);
+      ctx.fillRect(margin + (x + GAP / 2) * size, margin + (y + GAP / 2) * size, size * (1 - GAP), size * (1 - GAP));
+    }
+  glow(ctx, canvas);
+}
+
+function drawRound(d) {
+  const { ctx, canvas } = d, middle = canvas.width / 2;
+  const step = 2 * Math.PI / d.cols;
+  const height = RING_RADIUS * step * PIXEL_ASPECT * Math.cos(tilt);  // of one pixel
+  const depth = RING_RADIUS * Math.sin(tilt);
+  const top = (canvas.height - d.rows * height) / 2;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  // The dark inside, seen through the opening at the top or at the bottom.
+  ctx.fillStyle = "#1a1a20";
+  ctx.beginPath();
+  ctx.ellipse(middle, tilt > 0 ? top : top + d.rows * height, RING_RADIUS, Math.abs(depth), 0, 0, 2 * Math.PI);
+  ctx.fill();
+  const at = angle => [middle + RING_RADIUS * Math.sin(angle), top + depth * Math.cos(angle)];
+  for (let x = 0; x < d.cols; x++) {
+    let angle = (x - d.cols / 2) * step + turn;
+    angle -= 2 * Math.PI * Math.round(angle / (2 * Math.PI));  // 0 = facing us
+    const from = Math.max(-Math.PI / 2, angle + step * GAP / 2);
+    const to = Math.min(Math.PI / 2, angle + step * (1 - GAP / 2));
+    if (from >= to) continue;
+    const [x0, y0] = at(from), [x1, y1] = at(to);
+    const shade = 0.55 + 0.45 * Math.cos((from + to) / 2);
+    ctx.fillStyle = "#050507";
+    ctx.beginPath();
+    const [b0, c0] = at(Math.max(-Math.PI / 2, angle)), [b1, c1] = at(Math.min(Math.PI / 2, angle + step));
+    ctx.moveTo(b0, c0 - 3); ctx.lineTo(b1 + 0.5, c1 - 3);
+    ctx.lineTo(b1 + 0.5, c1 + d.rows * height + 3); ctx.lineTo(b0, c0 + d.rows * height + 3);
+    ctx.fill();
+    for (let y = 0; y < d.rows; y++) {
+      const upper = (y + GAP / 2) * height, lower = (y + 1 - GAP / 2) * height;
+      ctx.fillStyle = color(d, x, y, shade);
+      ctx.beginPath();
+      ctx.moveTo(x0, y0 + upper); ctx.lineTo(x1, y1 + upper);
+      ctx.lineTo(x1, y1 + lower); ctx.lineTo(x0, y0 + lower);
+      ctx.fill();
+    }
+  }
+  glow(ctx, canvas);
+}
+
+function draw() {
+  for (const d of Object.values(shown))
+    if (d.dirty) {
+      d.dirty = false;
+      (d.ring ? drawRound : drawSquare)(d);
+    }
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+
+const ring = document.getElementById("round");
+ring.onpointerdown = e => ring.setPointerCapture(e.pointerId);
+ring.onpointermove = e => {
+  if (!ring.hasPointerCapture(e.pointerId)) return;
+  const scale = ring.width / ring.clientWidth;
+  turn += e.movementX * scale / RING_RADIUS;
+  tilt = Math.max(-0.14, Math.min(0.14, tilt + e.movementY * scale / RING_RADIUS));
+  shown.round.dirty = true;
+};
+
+let connected = false;
+const source = new EventSource("/frames");
+source.onopen = () => { connected = true; };
+source.onerror = () => { connected = false; };  // the browser keeps trying to connect again
+source.onmessage = e => {
+  for (const [name, frame] of Object.entries(JSON.parse(e.data))) {
+    const d = shown[name];
+    d.data = Uint8Array.from(atob(frame), c => c.charCodeAt(0));
+    d.dirty = true;
+    d.times.push(performance.now());
+  }
+};
+
+setInterval(() => {
+  const now = performance.now(), parts = [];
+  for (const d of Object.values(shown)) {
+    d.times = d.times.filter(time => now - time < 2000);
+    parts.push(`${d.name} ${d.cols}×${d.rows}: ${d.times.length ? Math.round(d.times.length / 2) + " fps" : "no frames"}`);
+  }
+  const silent = Object.values(shown).every(d => !d.times.length);
+  document.getElementById("status").textContent =
+    !connected ? "The emulator is not running. Start it with: python emulator.py"
+    : silent ? "Waiting for frames. Start: python luxeria_display.py --host 127.0.0.1"
+    : parts.join("  ·  ");
+}, 500);
+</script>
+</html>

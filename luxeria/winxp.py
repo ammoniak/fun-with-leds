@@ -129,7 +129,7 @@ class WinXpScreen:
     def __init__(self, rows, cols, ring):
         self.rows, self.cols, self.ring = rows, cols, ring
 
-    def render(self, into):
+    def render(self, t, into):
         """Frame at `into` seconds after the clip started."""
         frame = [[BLACK] * self.cols for _ in range(self.rows)]
 

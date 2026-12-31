@@ -205,7 +205,7 @@ class UmparkenScreen:
 
         return frame, put
 
-    def render(self, into):
+    def render(self, t, into):
         t = max(0.0, into)
         if self.ring:
             return self.render_ring(t)

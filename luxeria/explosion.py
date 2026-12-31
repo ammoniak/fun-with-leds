@@ -224,7 +224,7 @@ class ExplosionScreen:
         self.draw_debris(frame, into - 0.3)
         return frame
 
-    def render(self, into):
+    def render(self, t, into):
         """Frame at `into` seconds after the start."""
         if into < BLAST_SECONDS:
             return self._render_blast(into * BLAST_SPEED)

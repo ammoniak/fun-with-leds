@@ -43,7 +43,7 @@ class UnicornScreen:
     def __init__(self, rows, cols, ring):
         self.rows, self.cols, self.ring = rows, cols, ring
 
-    def render(self, into):
+    def render(self, t, into):
         """Frame at `into` seconds after the song began."""
         rows, cols, beats = self.rows, self.cols, into * BEATS_PER_SECOND
         frame = []

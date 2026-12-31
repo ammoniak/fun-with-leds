@@ -1,7 +1,7 @@
 """Sound waves on the displays while the loudspeaker is playing something.
 
-They come out of a loudspeaker, or out of a talking face if it is a voice. Explosions, the timetable
-("Fahrplan") and the rickroll get their own animations.
+They come out of a loudspeaker, or out of a talking face if it is a voice. The sounds in ANIMATIONS
+get their own animations.
 """
 import colorsys
 import http.client
@@ -10,6 +10,7 @@ import math
 import re
 import threading
 import time
+import typing
 import urllib.parse
 import urllib.request
 
@@ -41,32 +42,7 @@ SPEAKER_FADE = 0.4       # seconds to blend in and out
 WAVE_SPEED = 16.0        # pixels per second
 WAVE_LENGTH = 9.0        # pixels from one wave to the next
 VOICES = ("live", "message", "speech")  # shown as a face: live speech, voice messages, typed announcements
-# Clips with one of these in their name get the explosion.
-EXPLOSION_CLIPS = re.compile("^clip:.*(explo|bomb|boom|nuk|atom|deton|blast)", re.IGNORECASE)
-TIMETABLE_SOUNDS = re.compile("fahrplan|^vortrag$", re.IGNORECASE)  # vortrag: announcements of talks
-UNICORN_CLIPS = re.compile("^clip:.*(fluffy|unicorn|einhorn)", re.IGNORECASE)
-LUGGAGE_CLIPS = re.compile("^clip:.*(gep(ae|ä|a)ck|koffer|luggage)", re.IGNORECASE)
-DOENER_CLIPS = re.compile("^clip:.*(d(oe|ö|o)ner|alem|kebab|kebap|allem)", re.IGNORECASE)
-STAFF_CLIPS = re.compile("^clip:.*(personal|mangel|staff|lokf(ue|ü|u)hrer)", re.IGNORECASE)
-WINXP_CLIPS = re.compile("^clip:.*(windows|win.?xp|xp.?err|bsod|boot.?fehler)", re.IGNORECASE)
-WLAN_CLIPS = re.compile("^clip:.*(wlan|wi-?fi)", re.IGNORECASE)
-UMPARKEN_CLIPS = re.compile("^clip:.*(umpark|schieben)", re.IGNORECASE)
-# Clips that show one of the backgrounds: name of the background -> clips
-BACKGROUND_CLIPS = {
-    "rickroll": re.compile("^clip:.*rick.?roll", re.IGNORECASE),
-    "pippi_langstrumpf": re.compile("^clip:.*pip+i.?langstrumpf", re.IGNORECASE),
-    "meow_cat": re.compile("^clip:.*meow", re.IGNORECASE),
-    "free_mp3": re.compile("^clip:.*free.?mp3", re.IGNORECASE),
-    "i_dream_of_jeannie": re.compile("^clip:.*jeannie", re.IGNORECASE),
-    "tetris": re.compile("^clip:.*tetris", re.IGNORECASE),
-    "windows_error": re.compile("^clip:windows-xp-error-song", re.IGNORECASE),
-    "simpsons": re.compile("^clip:.*simpson", re.IGNORECASE),
-    "fahrstuhl": re.compile("^clip:.*fahrstuhl", re.IGNORECASE),
-    "oiia": re.compile("^clip:.*oiia", re.IGNORECASE),
-    "we_are_number_one": re.compile(r"^clip:.*number.?(one|1(?!\d))", re.IGNORECASE),
-    "pikachu_on_acid": re.compile("^clip:.*pikachu.?on.?acid", re.IGNORECASE),
-}
-LONG_SOUND_MAX = 120.0   # these and the timetable are shown until the sound ends, but at most this long
+LONG_SOUND_MAX = 120.0   # animations that last as long as the sound end after this time
 WAVE_LIVE = (255, 30, 20)  # color while someone speaks live; other sounds get rainbow waves
 
 ICON = ["......##...",
@@ -142,66 +118,66 @@ def sound_named(name):
     return name if name in VOICES or name.startswith(("@", "clip:")) else f"clip:{name}"
 
 
-def is_explosion(sound):
-    return bool(sound and EXPLOSION_CLIPS.match(sound))
+class Animation(typing.NamedTuple):
+    """What the displays show with certain sounds, instead of the sound waves."""
+    sounds: re.Pattern               # searched for in the sound, see playing_sound()
+    show: typing.Union[type, str]    # a class like the ones above, or the name of a background
+    shortest: float = SPEAKER_MIN    # shown at least this long, even if the sound is shorter
+    longest: float = LONG_SOUND_MAX  # and at most this long
+    interrupts: bool = False         # starts at once, also while another animation is shown
 
 
-def is_timetable(sound):
-    return bool(sound and TIMETABLE_SOUNDS.search(sound))
+def clip(words):
+    """Matches clips with this regular expression in their name."""
+    return re.compile(f"^clip:.*({words})", re.IGNORECASE)
 
 
-def is_unicorns(sound):
-    return bool(sound and UNICORN_CLIPS.match(sound))
+# To add one, add a line here. The first match counts.
+# A class is created with (rows, cols, ring) and has render(t, into), which returns a frame like a background;
+# t is the shared clock and into the seconds since the sound began.
+ANIMATIONS = [
+    Animation(clip("rick.?roll"), "rickroll"),
+    Animation(clip("pip+i.?langstrumpf"), "pippi_langstrumpf"),
+    Animation(clip("meow"), "meow_cat"),
+    Animation(clip("free.?mp3"), "free_mp3"),
+    Animation(clip("jeannie"), "i_dream_of_jeannie"),
+    Animation(clip("tetris"), "tetris"),
+    Animation(re.compile("^clip:windows-xp-error-song", re.IGNORECASE), "windows_error", WINXP_SECONDS),
+    Animation(clip("simpson"), "simpsons"),
+    Animation(clip("fahrstuhl"), "fahrstuhl"),
+    Animation(clip("oiia"), "oiia"),
+    Animation(clip(r"number.?(one|1(?!\d))"), "we_are_number_one"),
+    Animation(clip("pikachu.?on.?acid"), "pikachu_on_acid"),
+    # Always runs once from start to end, however long the sound is.
+    Animation(clip("explo|bomb|boom|nuk|atom|deton|blast"), ExplosionScreen,
+              EXPLOSION_SECONDS, EXPLOSION_SECONDS, interrupts=True),
+    Animation(re.compile("fahrplan|^vortrag$", re.IGNORECASE), TimetableScreen),  # vortrag: announcements of talks
+    # These tell a story, so they run to its end.
+    Animation(clip("gep(ae|ä|a)ck|koffer|luggage"), LuggageScreen, LUGGAGE_SECONDS),
+    Animation(clip("d(oe|ö|o)ner|alem|kebab|kebap|allem"), DoenerScreen, DOENER_SECONDS),
+    Animation(clip("personal|mangel|staff|lokf(ue|ü|u)hrer"), StaffScreen, STAFF_SECONDS),
+    Animation(clip("windows|win.?xp|xp.?err|bsod|boot.?fehler"), WinXpScreen, WINXP_SECONDS),
+    Animation(clip("wlan|wi-?fi"), WlanCableScreen, WLAN_SECONDS),
+    Animation(clip("umpark|schieben"), UmparkenScreen, UMPARKEN_SECONDS),
+    Animation(clip("fluffy|unicorn|einhorn"), UnicornScreen),
+]
+WAVES = Animation(re.compile(""), "", SPEAKER_MIN, SPEAKER_MAX)  # for all other sounds
 
 
-def is_luggage(sound):
-    return bool(sound and LUGGAGE_CLIPS.match(sound))
-
-
-def is_doener(sound):
-    return bool(sound and DOENER_CLIPS.match(sound))
-
-
-def is_staff(sound):
-    return bool(sound and STAFF_CLIPS.match(sound))
-
-
-def is_winxp(sound):
-    return bool(sound and WINXP_CLIPS.match(sound))
-
-
-def is_wlan(sound):
-    return bool(sound and WLAN_CLIPS.match(sound))
-
-
-def is_umparken(sound):
-    return bool(sound and UMPARKEN_CLIPS.match(sound))
+def animation_for(sound):
+    return next((a for a in ANIMATIONS if sound and a.sounds.search(sound)), WAVES)
 
 
 def background_for(sound):
     """Name of the background to show with this sound, None for most."""
-    return next((name for name, clips in BACKGROUND_CLIPS.items() if sound and clips.match(sound)), None)
+    show = animation_for(sound).show
+    return show if show and isinstance(show, str) else None
 
 
 def show_times(sound):
     """Shortest and longest time to show the animation for this sound."""
-    if is_explosion(sound):  # always runs once from start to end, however long the sound is
-        return EXPLOSION_SECONDS, EXPLOSION_SECONDS
-    if is_luggage(sound):  # to the end of the story
-        return LUGGAGE_SECONDS, LONG_SOUND_MAX
-    if is_doener(sound):
-        return DOENER_SECONDS, LONG_SOUND_MAX
-    if is_staff(sound):
-        return STAFF_SECONDS, LONG_SOUND_MAX
-    if is_winxp(sound):
-        return WINXP_SECONDS, LONG_SOUND_MAX
-    if is_wlan(sound):
-        return WLAN_SECONDS, LONG_SOUND_MAX
-    if is_umparken(sound):
-        return UMPARKEN_SECONDS, LONG_SOUND_MAX
-    if is_timetable(sound) or is_unicorns(sound) or background_for(sound):
-        return SPEAKER_MIN, LONG_SOUND_MAX
-    return SPEAKER_MIN, SPEAKER_MAX
+    animation = animation_for(sound)
+    return animation.shortest, animation.longest
 
 
 class SpeakerWatch:
@@ -274,8 +250,8 @@ class SpeakerWatch:
         least = self.since + shortest
         if sound:
             new_end = min(self.since + longest, max(least, now + SPEAKER_HOLD))
-            if (now >= end + SPEAKER_FADE and new_end > now) or (changed and is_explosion(sound)):
-                start = now  # blend in freshly (and let explosions immediately cut off any running video)
+            if (now >= end + SPEAKER_FADE and new_end > now) or (changed and animation_for(sound).interrupts):
+                start = now  # blend in freshly (and let e.g. explosions cut off any running video)
             self.shown = (start, new_end, sound, self.since)
         else:
             self.shown = (start, min(end, max(least, now)), last, began)
@@ -296,15 +272,7 @@ class SpeakerScreen:
         centers = [cols // 4, cols // 4 + cols // 2] if ring else [cols // 2]
         middle = (rows - 1) / 2
 
-        self.explosion = ExplosionScreen(rows, cols, ring)
-        self.timetable = TimetableScreen(rows, cols, ring)
-        self.unicorns = UnicornScreen(rows, cols, ring)
-        self.luggage = LuggageScreen(rows, cols, ring)
-        self.doener = DoenerScreen(rows, cols, ring)
-        self.staff = StaffScreen(rows, cols, ring)
-        self.winxp = WinXpScreen(rows, cols, ring)
-        self.wlan_cable = WlanCableScreen(rows, cols, ring)
-        self.umparken = UmparkenScreen(rows, cols, ring)
+        self.screens = {a.show: a.show(rows, cols, ring) for a in ANIMATIONS if not isinstance(a.show, str)}
 
         def pixels(shape):
             return [((rows - len(shape)) // 2 + y, (center - width // 2 + x) % cols)
@@ -322,24 +290,9 @@ class SpeakerScreen:
         self.far = max(map(max, self.steps))
 
     def render(self, t, sound, began):
-        if is_explosion(sound):
-            return self.explosion.render(max(0.0, t - began))
-        if is_timetable(sound):
-            return self.timetable.render(t, max(0.0, t - began))
-        if is_luggage(sound):
-            return self.luggage.render(max(0.0, t - began))
-        if is_doener(sound):
-            return self.doener.render(max(0.0, t - began))
-        if is_staff(sound):
-            return self.staff.render(max(0.0, t - began))
-        if is_winxp(sound):
-            return self.winxp.render(max(0.0, t - began))
-        if is_wlan(sound):
-            return self.wlan_cable.render(max(0.0, t - began))
-        if is_umparken(sound):
-            return self.umparken.render(max(0.0, t - began))
-        if is_unicorns(sound):
-            return self.unicorns.render(max(0.0, t - began))
+        screen = self.screens.get(animation_for(sound).show)
+        if screen:
+            return screen.render(t, max(0.0, t - began))
         colors = []
         for step in range(self.far + 1):
             distance = step / 2

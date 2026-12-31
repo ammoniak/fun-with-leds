@@ -5,6 +5,8 @@ start and shows them in the order of their file names, so the number in front se
 (`10_rainbow.py` before `20_aurora.py`). Files starting with `_` are left out, and so is a file that
 fails to load (the log says why).
 
+Those listed in `NOT_IN_ROTATION` in `config.py` don't get a turn, for example because they only belong to a sound.
+
 To add one, put a file here that defines:
 
 ```python

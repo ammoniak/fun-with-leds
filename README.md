@@ -9,18 +9,17 @@ Animations for the Luxeria LED displays, streamed as raw RGB frames over UDP.
 
 Each frame is one UDP packet: rows top to bottom, pixels left to right, 3 bytes per pixel (R, G, B).
 
-`luxeria_display.py` scrolls "Luxeria" (one white and one black copy) over eight backgrounds
-that switch every 30 seconds with a 3 second crossfade: a Perlin-noise rainbow, an aurora,
-matrix-style digital rain, a Swiss station sign saying "Transalpin" (without the Luxeria text), a building with blinking windows (after the CCC's Blinkenlights), a
-unicorn puking a rainbow, the launch of the CCC rocket Fairydust and a one-line cartoon about a rocket that will not start (without the Luxeria text). Both displays are driven from one loop at 24 fps, and the schedule
-follows the wall clock, so they switch backgrounds at the same moment. Plain Python 3, no
-dependencies. Settings (displays, text, speeds, interval) are at the top of the script.
+`luxeria_display.py` scrolls "Luxeria" (one white and one black copy) over the animations in `backgrounds/`,
+which switch every 30 seconds with a 3 second crossfade. Both displays are driven from one loop at 24 fps, and
+the schedule follows the wall clock, so they switch backgrounds at the same moment. Plain Python 3, no
+dependencies.
 
 ## Layout
 
 | Path | Contents |
 |---|---|
-| `luxeria_display.py` | settings, text, schedule and the loop that sends the frames; this is what you start |
+| `config.py` | settings for the event: displays, text, which backgrounds take turns |
+| `luxeria_display.py` | text, schedule and the loop that sends the frames; this is what you start |
 | `emulator.py`, `emulator.html` | both displays in the browser, for local development |
 | `backgrounds/` | one file per background, shown in the order of their file names; see `backgrounds/README.md` for adding one |
 | `luxeria/font.py` | pixel font |
@@ -34,6 +33,15 @@ dependencies. Settings (displays, text, speeds, interval) are at the top of the 
 ```sh
 python3 luxeria_display.py
 ```
+
+## Before an event
+
+1. `config.py`: addresses of the displays, the text, and which backgrounds are in the rotation.
+2. `speaker_secrets.py`: link to the loudspeaker (copy `speaker_secrets.example.py`). `camera_secrets.py`:
+   `CAMERA_URL = "http://..."`, if there is a camera. Both are not in git and have to be put on the VM too.
+3. `button/pushbutton.py`: Wi-Fi networks, `HOST` and `FALLBACK_IP`; then install it on the button.
+4. `hdmi-display/40c3_display.py`: still in the design of the 40C3.
+5. Try it with the emulator.
 
 ## Emulator
 
@@ -90,9 +98,8 @@ sudo systemctl enable --now luxeria-display fun-with-leds-update.timer
 
 While the loudspeaker plays something, both displays show sound waves coming out of a
 loudspeaker, or out of a talking face if it is a voice (red waves: someone is speaking live). Clips with a name
-like "explosion", "bomb" or "boom" (`EXPLOSION_CLIPS`) set off a mushroom cloud instead, "unicorn" shows dancing unicorns, "gepaeck" a
-lonely suitcase, "wlan" a Wi-Fi cable, "fahrplan" a
-departure board and a train, and "rickroll" its background.
+like "explosion", "bomb" or "unicorn" show their own animation instead. Which clip shows what is listed in
+`ANIMATIONS` in `luxeria/speaker.py`; to add one, add a line there.
 The script asks the speaker twice a second, with the guest token that `SPEAKER_LINK` leads to. To set that, copy
 `speaker_secrets.example.py` to `speaker_secrets.py` and fill in the link, also on the VM; the file is not in git.
 Without it, or if the speaker cannot be reached, nothing changes on the displays.

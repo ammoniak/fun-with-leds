@@ -43,7 +43,7 @@ def main():
     if sound:
         sound = speaker.sound_named(sound)
         name = speaker.background_for(sound)
-    background = next((b for b in show.BACKGROUNDS if b.background_name == name), None)
+    background = next((b for b in show.ALL_BACKGROUNDS if b.background_name == name), None)
     if background is None and (name or not sound):
         parser.exit(1, f"There is no background {name!r}, or it could not be loaded (see above).\n")
     if background and background.ready:  # e.g. the camera needs a moment to connect
@@ -57,7 +57,8 @@ def main():
     height = sum(d.rows * zoom + MARGIN for d, zoom in zip(displays, zooms)) + MARGIN
     # A turn of this background on the shared clock, so the text is where it would really be.
     cycle = len(show.BACKGROUNDS) * show.BACKGROUND_INTERVAL
-    start = 1000 * cycle + (show.BACKGROUNDS.index(background) * show.BACKGROUND_INTERVAL if background else 0)
+    turn = show.BACKGROUNDS.index(background) if background in show.BACKGROUNDS else 0
+    start = 1000 * cycle + turn * show.BACKGROUND_INTERVAL
     images = []
     for number in range(max(1, round(args.seconds * args.fps))):
         into = number / args.fps

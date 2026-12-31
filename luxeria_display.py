@@ -6,9 +6,9 @@ same clock, so their backgrounds switch together every BACKGROUND_INTERVAL secon
 The schedule follows the wall clock, so it stays in step across restarts.
 
 The backgrounds are the files in backgrounds/, shown in the order of their file names
-(see backgrounds/README.md). The rest is in the luxeria package: font.py (pixel font),
-gfx.py (helpers for the animations), speaker.py
-(sound waves while the loudspeaker plays) and loader.py (reads the backgrounds).
+(see backgrounds/README.md). Settings for the event are in config.py. The rest is in the luxeria
+package: font.py (pixel font), gfx.py (helpers for the animations), speaker.py (what shows while the
+loudspeaker plays) and loader.py (reads the backgrounds).
 
 For local development, --host 127.0.0.1 sends everything to emulator.py instead of the displays.
 """
@@ -19,22 +19,14 @@ import socket
 import time
 import traceback
 
+from config import BACKGROUND_INTERVAL, DISPLAYS, NOT_IN_ROTATION, TEXT
 from luxeria import speaker
 from luxeria.font import render_text
 from luxeria.gfx import mix, motion_trail
 from luxeria.loader import load_backgrounds
 
-# ring=True: the pixels wrap around (round display), so noise and text wrap seamlessly.
-# text_scale: each font pixel becomes text_scale x text_scale display pixels.
-# black_widen: pixels added to the right of every black stroke. While the text scrolls, the eye blends
-# successive frames, which makes light strokes wider and dark ones narrower by the pixels moved per frame.
-DISPLAYS = [
-    dict(name="round", host="151.218.14.87", port=54321, rows=9, cols=110, ring=True, text_scale=1),
-    dict(name="square", host="151.218.14.75", port=54321, rows=24, cols=48, ring=False, text_scale=2, black_widen=1),
-]
 MAX_FPS = 24
 
-TEXT = "Luxeria"
 TEXT_COLORS = [(255, 255, 255), (0, 0, 0)]  # one copy per color, spread evenly along the scroll
 TEXT_SHIFT = [0, -1]     # display pixels to move each copy from its even spacing; negative = left
 # Font pixels per second (sign sets direction). Keep SCROLL_SPEED * text_scale a divisor of
@@ -50,7 +42,6 @@ BACKGROUND_LEVEL = 0.6   # middle ground so both white and black text stand out
 # Background level right behind a copy, per text color; colors not listed use BACKGROUND_LEVEL.
 TEXT_BACKGROUND = {(255, 255, 255): 0.3, (0, 0, 0): 0.9}
 TEXT_BACKGROUND_FADE = 6  # font pixels over which that level blends back into BACKGROUND_LEVEL
-BACKGROUND_INTERVAL = 30.0  # seconds each background is shown before switching to the next
 BACKGROUND_CROSSFADE = 3.0  # seconds to blend from one background into the next
 READY_AHEAD = 8.0          # seconds before its turn to check whether e.g. the camera is there
 
@@ -59,7 +50,9 @@ BACKGROUND_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "backg
 EPOCH = 1767225600  # 2026-01-01 UTC; keeps the clock-based time values small
 
 SPEAKER = speaker.SpeakerWatch(speaker.SPEAKER_LINK, lambda: time.time() - EPOCH)
-BACKGROUNDS = load_backgrounds(BACKGROUND_DIR)
+ALL_BACKGROUNDS = load_backgrounds(BACKGROUND_DIR)
+# The ones that take turns; without any, it falls back to all of them.
+BACKGROUNDS = [b for b in ALL_BACKGROUNDS if b.background_name not in NOT_IN_ROTATION] or ALL_BACKGROUNDS[:]
 SKIPPED = {}  # background -> (start of the turn it is skipped in, time it was not ready; -inf if it is broken)
 BROKEN_SOUNDS = set()  # (sound, when it began) whose animation failed
 
@@ -256,7 +249,7 @@ def render(d, t):
 def sound_frame(d, t, sound, began):
     """The animation for a sound that began at `began`."""
     name = speaker.background_for(sound)
-    background = next((b for b in BACKGROUNDS if b.background_name == name), None)
+    background = next((b for b in ALL_BACKGROUNDS if b.background_name == name), None)
     if background:
         return background(d, t, d.column_levels(t), max(0.0, t - began))
     return d.speaker_screen.render(t, sound, began)
@@ -283,7 +276,7 @@ def parse_args():
     args = parser.parse_args()
     if (args.background or args.sound) and not args.host:
         parser.error("--background and --sound are for testing, so they need --host")
-    if args.background and args.background not in [b.background_name for b in BACKGROUNDS]:
+    if args.background and args.background not in [b.background_name for b in ALL_BACKGROUNDS]:
         parser.error(f"there is no background {args.background!r}, or it could not be loaded (see above)")
     return args
 
@@ -292,7 +285,7 @@ def main():
     args = parse_args()
     displays = [Display(**{**cfg, "host": args.host or cfg["host"]}) for cfg in DISPLAYS]
     if args.background:
-        BACKGROUNDS[:] = [b for b in BACKGROUNDS if b.background_name == args.background]
+        BACKGROUNDS[:] = [b for b in ALL_BACKGROUNDS if b.background_name == args.background]
     test_sound = args.sound and speaker.sound_named(args.sound)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     # Frames sit on a fixed 1/MAX_FPS grid of wall-clock time, so animations step evenly

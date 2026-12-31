@@ -93,8 +93,9 @@ loudspeaker, or out of a talking face if it is a voice (red waves: someone is sp
 like "explosion", "bomb" or "boom" (`EXPLOSION_CLIPS`) set off a mushroom cloud instead, "unicorn" shows dancing unicorns, "gepaeck" a
 lonely suitcase, "wlan" a Wi-Fi cable, "fahrplan" a
 departure board and a train, and "rickroll" its background.
-The script asks the speaker once a second, with the guest token that `SPEAKER_LINK` leads to. If the speaker cannot be reached, nothing changes on the displays. Turn it off with
-`SPEAKER_ENABLED = False` in `luxeria/speaker.py`.
+The script asks the speaker twice a second, with the guest token that `SPEAKER_LINK` leads to. To set that, copy
+`speaker_secrets.example.py` to `speaker_secrets.py` and fill in the link, also on the VM; the file is not in git.
+Without it, or if the speaker cannot be reached, nothing changes on the displays.
 
 ## Push button
 

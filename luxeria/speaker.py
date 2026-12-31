@@ -24,8 +24,12 @@ from luxeria.unicorns import UnicornScreen
 from luxeria.winxp import WINXP_SECONDS, WinXpScreen
 from luxeria.wlan_cable import WLAN_SECONDS, WlanCableScreen
 
-SPEAKER_ENABLED = True
-SPEAKER_LINK = "https://is.gd/hBf6Xd"  # leads to the speaker's web app, with a guest token at the end
+try:
+    from speaker_secrets import SPEAKER_LINK  # not in git, see speaker_secrets.example.py
+except ImportError:
+    SPEAKER_LINK = ""
+
+SPEAKER_ENABLED = bool(SPEAKER_LINK)  # False: the displays don't react to the loudspeaker
 SPEAKER_POLL = 0.5       # seconds between checks whether something is playing
 SPEAKER_TIMEOUT = 3.0    # seconds to wait for an answer
 SPEAKER_RETRY = 15.0     # seconds to wait after a failed check, before looking up the token again
@@ -259,6 +263,8 @@ class SpeakerWatch:
 
     def update(self, sound, now):
         """Take note of what is playing at `now`."""
+        if self.since > now:  # the clock was set back
+            self.sound, self.since, self.shown = None, -1e9, (-1e9, -1e9, None, -1e9)
         start, end, last, began = self.shown
         changed = bool(sound and sound != self.sound)
         if changed:

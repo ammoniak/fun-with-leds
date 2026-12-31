@@ -10,18 +10,17 @@
 """
 
 import argparse
-import fcntl
 import http.client
 import json
 import math
 import mmap
 import os
-import pwd
 import re
 import signal
 import struct
 import threading
 import time
+import traceback
 import urllib.parse
 
 # --- Official 40C3 "Model Citizens" Palette (R, G, B) ---
@@ -431,8 +430,9 @@ THEME_META = {
 
 def _lookup_intercom_uid():
     try:
+        import pwd  # only on Linux; the preview works without it
         return pwd.getpwnam("intercom").pw_uid
-    except KeyError:
+    except (ImportError, KeyError):
         return None
 
 
@@ -541,6 +541,8 @@ class IntercomDetector:
         self._anim_sound = ""
         self._anim_since = -1e9
         self._anim_until = -1e9
+        self._expired_sound = ""  # was shown for MAX_SHOW_S and still plays
+        self._expired_seen = -1e9
         self._call_until = -1e9
         self._keys = {}
         self._stop = False
@@ -624,6 +626,8 @@ class IntercomDetector:
                     active_sound = snd
                 elif ply.startswith("clip:"):
                     active_sound = ply[5:]
+                elif ply in ("message", "speech", "vortrag"):
+                    active_sound = "@" + ply
 
             dialed = info.get("dialed")
             if isinstance(dialed, dict) and dialed.get("digit") is not None:
@@ -638,6 +642,7 @@ class IntercomDetector:
                         self._dial_sound = dsound
                         self._dial_mono = now_mono - min(age, self.MAX_SHOW_S)
                         self._bad_until = -1e9
+                        self._expired_sound = ""
                         if dsound and age < self.MIN_SHOW_S:
                             self._anim_sound = dsound
                             self._anim_since = self._dial_mono
@@ -650,6 +655,14 @@ class IntercomDetector:
 
         if not active_sound and proc_sound:
             active_sound = proc_sound
+
+        # A sound that was shown for the longest time counts as silent until it has stopped
+        if self._expired_sound:
+            if active_sound == self._expired_sound:
+                self._expired_seen = now_mono
+                active_sound = ""
+            elif active_sound or now_mono - self._expired_seen > self.HOLD_SHOW_S:
+                self._expired_sound = ""
 
         # Track active sound animation window
         if active_sound:
@@ -665,6 +678,9 @@ class IntercomDetector:
                 self._anim_since + self.MAX_SHOW_S,
                 max(self._anim_since + self.MIN_SHOW_S, now_mono + self.HOLD_SHOW_S),
             )
+            if now_mono - self._anim_since >= self.MAX_SHOW_S:
+                self._expired_sound, self._expired_seen = active_sound, now_mono
+                active_sound = ""
 
         # Call off-hook state
         if api_calling or udp_calling:
@@ -675,6 +691,8 @@ class IntercomDetector:
         anim_active = bool(self._anim_sound) and (
             bool(active_sound) or now_mono < self._anim_until
         ) and (now_mono - self._anim_since < self.MAX_SHOW_S)
+        if not anim_active:
+            self._anim_sound = ""  # so the same clip starts afresh when it is played again
 
         if anim_active:
             show_digit = ""
@@ -702,20 +720,25 @@ class IntercomDetector:
                 keys=self._keys,
             )
         else:
-            self._anim_sound = ""
             self._dial_digit = ""
             self._dial_sound = ""
             self._state = DisplayState(mode="idle", keys=self._keys)
 
     def _run(self):
         conn_box = [None]
+        last_error = ""
         while not self._stop:
             now_mono = time.monotonic()
             now_wall = time.time()
-            info = self._fetch_api(conn_box)
-            proc_sound = _proc_playing_sound()
-            udp_calling = _proc_sip_call_active()
-            self.step(info, proc_sound, udp_calling, now_mono, now_wall)
+            try:
+                info = self._fetch_api(conn_box)
+                proc_sound = _proc_playing_sound()
+                udp_calling = _proc_sip_call_active()
+                self.step(info, proc_sound, udp_calling, now_mono, now_wall)
+            except Exception as e:  # an unexpected answer must not end this thread
+                if repr(e) != last_error:
+                    last_error = repr(e)
+                    print(f"Reading the intercom status failed:\n{traceback.format_exc()}", flush=True)
             time.sleep(self.POLL_S)
 
 
@@ -1690,6 +1713,8 @@ class Congress40C3Renderer:
 
 
 def query_fb_info(fb_dev):
+    import fcntl  # only on Linux; the preview works without it
+
     FBIOGET_VSCREENINFO = 0x4600
     FBIOGET_FSCREENINFO = 0x4602
 

@@ -8,6 +8,8 @@ set -u
 REPO="${REPO:-$HOME/fun-with-leds}"
 BRANCH="${BRANCH:-main}"
 SCRIPT="$REPO/hdmi-display/40c3_display.py"
+WATCHER="$REPO/hdmi-display/run_and_watch.sh"
+WATCHER_SUM="$(cksum <"$WATCHER")"  # of the version that is running
 TOKEN_FILE="${TOKEN_FILE:-$HOME/.dingdong_token}"
 FPS="${FPS:-15}"
 POLL_INTERVAL="${POLL_INTERVAL:-15}"
@@ -19,7 +21,9 @@ start_display() {
         echo "[hdmi-watch] syntax error in $SCRIPT, refusing to start"
         return 1
     fi
-    nice -n 15 python3 -u "$SCRIPT" --fps "$FPS" --api-token-file "$TOKEN_FILE" &
+    # Close flock's file (descriptor 3, see install_autostart.sh): if the display kept it open, it would
+    # hold the lock after this watcher died, and the watchdog could not start a new one.
+    nice -n 15 python3 -u "$SCRIPT" --fps "$FPS" --api-token-file "$TOKEN_FILE" 3>&- &
     CHILD_PID=$!
     echo "[hdmi-watch] started 40c3_display.py (pid=$CHILD_PID)"
 }
@@ -33,6 +37,9 @@ stop_display() {
 }
 
 trap 'echo "[hdmi-watch] stopping..."; stop_display; exit 0' INT TERM
+
+# A display left over from a watcher that was killed would draw over ours.
+pkill -u "$(id -u)" -f "^python3 -u $SCRIPT" && sleep 1
 
 start_display
 
@@ -62,6 +69,13 @@ while true; do
                 else
                     echo "[hdmi-watch] syntax error in updated $SCRIPT — keeping old process running!"
                 fi
+            fi
+            # Continue as the new version of this script, if it changed and both scripts parse.
+            if [ "$(cksum <"$WATCHER")" != "$WATCHER_SUM" ] && bash -n "$WATCHER" \
+                    && python3 -m py_compile "$SCRIPT" 2>/dev/null; then
+                echo "[hdmi-watch] run_and_watch.sh changed, restarting it"
+                stop_display
+                exec /bin/bash "$WATCHER"
             fi
         fi
     fi

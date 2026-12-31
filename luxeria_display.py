@@ -17,6 +17,7 @@ import math
 import os
 import socket
 import time
+import traceback
 
 from luxeria import speaker
 from luxeria.font import render_text
@@ -59,7 +60,8 @@ EPOCH = 1767225600  # 2026-01-01 UTC; keeps the clock-based time values small
 
 SPEAKER = speaker.SpeakerWatch(speaker.SPEAKER_LINK, lambda: time.time() - EPOCH)
 BACKGROUNDS = load_backgrounds(BACKGROUND_DIR)
-SKIPPED = {}  # background -> (start of the turn it is skipped in, time it was not ready)
+SKIPPED = {}  # background -> (start of the turn it is skipped in, time it was not ready; -inf if it is broken)
+BROKEN_SOUNDS = set()  # (sound, when it began) whose animation failed
 
 
 class Display:
@@ -169,18 +171,22 @@ def blend(old, new, k):
 def time_unready(background, t):
     """Seconds since this background had nothing to show, or None if it is fine.
 
-    Only for backgrounds with a ready() function, such as the camera. Once it was not ready,
-    it stays skipped until its next turn, so a shaky connection doesn't switch back and forth.
+    Only backgrounds with a ready() function, such as the camera, can be unready, and broken ones. After
+    that it stays skipped until its next turn, so a shaky connection doesn't switch back and forth.
     """
-    if background.ready is None:
-        return None
     turn = round(t - seconds_into(background, t))
     if SKIPPED.get(background, (None, 0))[0] != turn:
-        if background.ready():
+        if background.ready is None or background.ready():
             return None
         SKIPPED[background] = turn, t
     since = SKIPPED[background][1]
     return math.inf if since - turn < 1 else max(0.0, t - since)  # not there from the start: no fade
+
+
+def report_broken(background, t):
+    """Log the current exception and skip the background until its next turn."""
+    SKIPPED[background] = round(t - seconds_into(background, t)), -math.inf
+    print(f"Background {background.background_name} failed, skipped for this turn:\n{traceback.format_exc()}", flush=True)
 
 
 def scene(d, t):
@@ -196,14 +202,27 @@ def scene(d, t):
     def with_text(background):
         into = seconds_into(background, t)
         unready = time_unready(background, t)
-        if unready is None:
-            return draw(background, into)
+        old = None
+        if unready is None or unready < BACKGROUND_CROSSFADE:
+            try:
+                old = draw(background, into)
+            except Exception:  # whatever is wrong with it, the others still run
+                report_broken(background, t)
+        if old and unready is None:
+            return old
         # Skip it: the next background that needs no check starts early.
         first = BACKGROUNDS.index(background) + 1
-        following = next((b for b in BACKGROUNDS[first:] + BACKGROUNDS[:first] if b.ready is None), background)
-        if unready >= BACKGROUND_CROSSFADE:
-            return draw(following, into)
-        return blend(draw(background, into), draw(following, into), unready / BACKGROUND_CROSSFADE)
+        others = [b for b in BACKGROUNDS[first:] + BACKGROUNDS[:first] if b.ready is None]
+        for following in others or [background]:
+            if following.ready is None and time_unready(following, t) is not None:
+                continue  # broken as well
+            try:
+                new = draw(following, into)
+            except Exception:
+                report_broken(following, t)
+                continue
+            return blend(old, new, unready / BACKGROUND_CROSSFADE) if old else new
+        return [[(0, 0, 0)] * d.cols for _ in range(d.rows)]
 
     for background in BACKGROUNDS:  # let it connect shortly before its turn
         if background.ready and seconds_into(background, t) > len(BACKGROUNDS) * BACKGROUND_INTERVAL - READY_AHEAD:
@@ -223,13 +242,24 @@ def render(d, t):
     if strength <= 0:
         return scene(d, t)
     sound, began = SPEAKER.shown[2:]
+    if (sound, began) in BROKEN_SOUNDS:
+        return scene(d, t)
+    try:
+        waves = sound_frame(d, t, sound, began)
+    except Exception:
+        BROKEN_SOUNDS.add((sound, began))
+        print(f"Animation for {sound} failed:\n{traceback.format_exc()}", flush=True)
+        return scene(d, t)
+    return blend(scene(d, t), waves, strength) if strength < 1 else waves
+
+
+def sound_frame(d, t, sound, began):
+    """The animation for a sound that began at `began`."""
     name = speaker.background_for(sound)
     background = next((b for b in BACKGROUNDS if b.background_name == name), None)
     if background:
-        waves = background(d, t, d.column_levels(t), max(0.0, t - began))
-    else:
-        waves = d.speaker_screen.render(t, sound, began)
-    return blend(scene(d, t), waves, strength) if strength < 1 else waves
+        return background(d, t, d.column_levels(t), max(0.0, t - began))
+    return d.speaker_screen.render(t, sound, began)
 
 
 def send_frame(sock, d, frame):
@@ -237,7 +267,10 @@ def send_frame(sock, d, frame):
     data = bytearray()
     for row in frame:
         for r, g, b in row:
-            data += bytes((r, g, b))
+            try:
+                data += bytes((r, g, b))
+            except (TypeError, ValueError):  # an animation went a little over 255 or forgot int()
+                data += bytes(max(0, min(255, int(c))) for c in (r, g, b))
     sock.sendto(data, d.addr)
 
 
@@ -278,16 +311,17 @@ def main():
             for d in displays:
                 try:
                     send_frame(sock, d, render(d, t))
-                except OSError as e:  # e.g. one display unreachable; keep driving the others
+                except Exception as e:  # e.g. one display unreachable; keep driving the others
                     if t - last_error.get(d.name, -1e9) > 60:
-                        print(f"{d.name}: {e}", flush=True)
+                        print(f"{d.name}: {e!r}", flush=True)
                         last_error[d.name] = t
             frame_no += 1
             delay = frame_no / MAX_FPS - (time.time() - EPOCH)
-            if delay > 0:
+            if 0 < delay < 1:
                 time.sleep(delay)
-            elif delay < -1.0 / MAX_FPS:
-                # more than a frame behind: skip ahead rather than bursting to catch up
+            elif delay >= 1 or delay < -1.0 / MAX_FPS:
+                # More than a frame behind: skip ahead rather than bursting to catch up.
+                # Far ahead: the clock was set back, so don't wait for the old time to come round again.
                 frame_no = math.ceil((time.time() - EPOCH) * MAX_FPS)
     except KeyboardInterrupt:
         pass
